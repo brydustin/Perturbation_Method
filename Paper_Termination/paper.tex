@@ -53,102 +53,82 @@
 \begin{document}
 \setlength{\emergencystretch}{3em}
 
-\title[Termination of a perturbative sidelobe-nulling method]{When does iterative sidelobe nulling stop?\\
-Termination of a perturbative beamforming method,\\ with a mechanized proof in Isabelle/HOL}
-\author{Dustin Bryant}
-\address{Independent researcher, USA}
-\email{brydustin@gmail.com}
-\date{November 5, 2026}
+\title[Total correctness of perturbative sidelobe nulling]{Total correctness of perturbative
+sidelobe nulling\\ for phased arrays, verified in Isabelle/HOL}
+\newcommand{\affline}{\normalfont\footnotesize
+  ${}^{1}$Independent researcher, USA, brydustin@gmail.com \qquad ${}^{2}$University of Houston, Houston, Texas, USA}
+\author[Bryant, Davies, Onofrei, Jackson]{Dustin Bryant${}^{1}$, Malcolm Davies${}^{2}$,
+  Daniel Onofrei${}^{2}$, and David Jackson${}^{2}$\\\NoCaseChange{\affline}}
+\date{November 6, 2026}
 
 \begin{abstract}
 The perturbative method shapes the radiation pattern of a phased array by repeatedly placing a
-null on its loudest sidelobe.  Starting from the weights that steer the beam to a focus
-direction, each iteration evaluates the pattern on a grid of directions, finds its strict local
-maxima, sets the main lobe aside, and subtracts from the weight vector the smallest perturbation
-that cancels the pattern at the loudest remaining peak above $-20$~dB.  The loop stops when no
-such peak remains.  Whether it stops is not obvious: a null in one direction changes the pattern
-in every other direction.  We show that the answer depends on the array.  For two nine-element
-arrays, a ``double cross'' and a regular octagon, the method stops after at most 20 and at most 10
-corrections, for every focus angle and every rule for breaking ties, with a $30^\circ$ guard band or
-without one.  Stopping does not mean that every sidelobe is below $-20$~dB: the test sees only the
-sampled pattern, and in simulation, at isolated focus angles, the method stops with a sidelobe of up
-to $-5.2$~dB that the test misses.  We therefore change the test in two places (a flat top counts
-as a peak, and the threshold is lowered by a margin that covers the curvature of the pattern) and
-prove that the changed method stops on both arrays and that, when it stops, the true pattern is at or
-below $-20$~dB at every real direction outside the main lobe, between grid points too.  For a 32-element
-circular array of radius four wavelengths the stopping condition cannot be met at all for
-$20^\circ$ and $30^\circ$ bands.  We also prove a total-correctness Hoare triple for the method
-written as a program.  All results are proved in Isabelle/HOL.  The termination proof follows the
-pattern of Tucker's computer-assisted proof of the Lorenz attractor: an exact algebraic reduction
-to finitely many statements about explicit functions on small intervals, which are then settled by
-interval arithmetic with adaptive subdivision.  The difference is that the interval checker is a
-function defined and proved sound inside the proof assistant.  We give the main proofs twice: in
-ordinary mathematical prose, and as the Isabelle text that was checked.
+null on its loudest sidelobe.  Starting from the weights that steer the beam to a focus direction,
+it subtracts from the weights the smallest perturbation that cancels the pattern at the loudest
+sidelobe, and it repeats until the sidelobes are at or below $-20$~dB relative to the peak of the
+pattern.  Each null also moves the other sidelobes and the main lobe, so it is not clear that the
+loop stops, and implementations cap the number of iterations.  For two nine-element arrays, a
+``double cross'' and a regular octagon, we prove a total-correctness Hoare triple for the method,
+written as a while-program without a cap.  For every focus angle and every rule for breaking ties,
+the program stops after at most 26 corrections on the double cross and at most 14 on the octagon,
+and when it stops the pattern is at or below $-20$~dB at every real direction outside the main lobe.
+The method evaluates the pattern on a grid of 1000 directions, and its test lowers the threshold by
+a margin that covers the curvature of the pattern between two grid points, so that the level also
+holds between them.  The proof is mechanized in Isabelle/HOL.  It follows the pattern of Tucker's
+computer-assisted proof of the Lorenz attractor, an exact algebraic reduction to finitely many
+statements about explicit functions on small intervals, which are then settled by interval
+arithmetic with adaptive subdivision.  The difference is that the interval checker is a function
+defined and proved sound inside the proof assistant.  We give the proof twice, once end to end in
+ordinary mathematical prose and once as the Isabelle text that was checked.
 \end{abstract}
 
 \maketitle
 
 \section{Introduction}\label{sec:intro}
 
-A phased array steers a beam electronically: given the positions of its elements and a desired
+A phased array steers a beam electronically.  Given the positions of its elements and a desired
 focus direction, one chooses complex weights so that the far-field pattern of the array has its
 maximum in that direction~\cite{Balanis2016}.  The pattern also has secondary maxima,
 \emph{sidelobes}, which waste power and leak signal in unintended directions.  One simple family
-of methods reduces them by perturbation~\cite{Steyskal1982,Gong2024,MosierTODO}: starting from the
-steering weights, find the loudest sidelobe and subtract from the weight vector the smallest
-perturbation that puts a null there; repeat.  The variant studied here, used in the University of
-Houston drone-array project, evaluates the pattern on a grid of 1000 directions and stops when
-every strict local maximum of these 1000 samples outside a guard band around the focus, other than
-the main lobe, is at least 20~dB below the largest sample.
+of methods reduces them by perturbation~\cite{Steyskal1982,MosierTODO}.  Starting from the
+steering weights, one finds the loudest sidelobe, subtracts from the weight vector the smallest
+perturbation that puts a null there, and repeats until every sidelobe is at or below a target
+level, here $-20$~dB relative to the peak of the pattern.
 
-There is no evident reason why this loop should stop.  A null placed in one direction changes
-the pattern in every other direction: it can push other sidelobes above the threshold, and it
-lowers the main lobe as well, so the threshold, which is relative to the current maximum, moves.
-Implementations therefore cap the number of iterations.  We ask whether the cap is ever needed:
-for a given array, does the loop stop on its own for every focus direction, and after how many
-corrections?
+It is not clear that such a loop stops.  A null placed in one direction changes the pattern in
+every other direction.  It can push other sidelobes back above the target, and it lowers the main
+lobe as well, so the target, which is relative to the current peak, moves.  Implementations
+therefore cap the number of iterations.  We prove, for two arrays, that the loop stops without a
+cap, after an explicit number of corrections, and that the sidelobes then meet the target.
 
-\paragraph{Results.}  The answer depends on the array (\cref{tab:arrays}, \cref{fig:layouts}).
-
+\paragraph{Results.}  \Cref{thm:main} is the main result (\cref{tab:arrays}, \cref{fig:layouts}).
+It is a total-correctness Hoare triple~\cite{Hoare1969,Floyd1967} for the method written as a
+while-program without an iteration cap (\cref{alg:method}), proved in the framework in which we
+verified the bisection method, the fixed-point method, the perceptron and gradient
+descent~\cite{BryantHF26}.  For the nine-element \emph{double
+cross} with margin $\delta = 23/1024$, and for the regular \emph{octagon} with $\delta = 9/512$, the
+following holds for every real focus angle and every rule for breaking ties.
 \begin{itemize}
-\item \textbf{\Cref{thm:dc}.}  For the nine-element \emph{double cross}, the method stops after at
-most 20 corrections, for every real focus angle, with a $30^\circ$ guard band or without one, and
-for every rule for breaking ties.
-\item \textbf{\Cref{thm:oct}.}  For the regular \emph{octagon}, eight elements on a circle of radius
-48.8~mm around a centre element, the same holds with at most 10 corrections.
-\item \textbf{\Cref{thm:circ}.}  For a 32-element uniform circular array of radius $4\lambda$, no
-choice of weights meets the condition ``every direction outside a $20^\circ$ (or $30^\circ$) band
-is at least 20~dB below the maximum'': some direction outside the band always stays above about
-$-15.8$~dB (respectively $-17.8$~dB).  A method that stops only when that condition holds therefore
-runs forever on this array.
-\item \textbf{\Cref{thm:hoare}.}  The method, written as a while-program, satisfies a
-total-correctness Hoare triple: it halts, and on halting every strict peak of the sampled pattern outside
-the band, other than the main lobe, is at or below $-20$~dB.  The number of corrections is bounded by any bound $D$ for which the run is known to
-stop; for the double cross $D = 20$, and for the octagon $D = 10$.
-\item \textbf{\Cref{thm:guarantee,thm:gstops}.}  With two small changes to the test (a flat top
-counts as a peak, and the threshold is lowered by a margin), the method stops on both arrays without a
-band, within 26 and 14 corrections, and at the stop the true pattern is at or below $-20$~dB at every
-real direction outside the main lobe, not only at the samples.
+\item The program stops, after at most 26 corrections on the double cross and at most 14 on the
+octagon.
+\item When it stops, the pattern is at or below $-20$~dB at every real direction outside the main
+lobe.
+\item The weights at the stop have squared norm at most $N$, the number of elements, which is the
+squared norm of the steering weights.
 \end{itemize}
-
-\paragraph{What stopping means.}  The theorems hold for every real focus angle, but the test looks
-only at the 1000 samples, and there only at strict peaks.  So they say nothing about the pattern
-between samples.  In simulation (\cref{sec:unseen}) the stopped pattern is above $-20$~dB at isolated
-focus angles: when the top of a sidelobe falls on two samples of equal value, the test does not see
-that sidelobe at all.  \Cref{sec:changed} changes the test so that the stop does guarantee the level,
-at every real direction outside the main lobe (\cref{thm:guarantee}), and proves that the changed
-method stops on both arrays (\cref{thm:gstops}).
+The main lobe is the beam around the main peak.  It contains the maximum of the pattern, at
+0~dB, and every other direction where the pattern is above $-20$~dB, and it ends slightly below
+$-20$~dB, between $0.3$ and $0.7$~dB below it in our simulations.
 
 \begin{table}[t]
 \centering
 \small
-\begin{tabular}{@{}lc>{\raggedright\arraybackslash}p{4.9cm}l>{\raggedright\arraybackslash}p{3.4cm}@{}}
+\begin{tabular}{@{}lc>{\raggedright\arraybackslash}p{4.6cm}c>{\raggedright\arraybackslash}p{3.6cm}@{}}
 \toprule
-array & elements & geometry & band & result\\
+array & elements & geometry & margin $\delta$ & result (\cref{thm:main})\\
 \midrule
-double cross & 9 & centre; 4 on the axes at 42.21~mm; 4 on the diagonals at 55.40~mm & $30^\circ$, none & stops within 20 corrections (\cref{thm:dc})\\
-octagon & 9 & centre; 8 on a circle of radius 48.80~mm & $30^\circ$, none & stops within 10 corrections (\cref{thm:oct})\\
-circular & 32 & equally spaced on a circle of radius 400~mm $=4\lambda$ & $20^\circ$, $30^\circ$ & stopping condition unsatisfiable (\cref{thm:circ})\\
+double cross & 9 & centre; 4 on the axes at 42.21~mm; 4 on the diagonals at 55.40~mm & $23/1024$ & stops within 26 corrections; level holds at every real direction outside the main lobe\\
+octagon & 9 & centre; 8 on a circle of radius 48.80~mm & $9/512$ & stops within 14 corrections; level holds at every real direction outside the main lobe\\
 \bottomrule
 \end{tabular}
 \caption{The arrays and what is proved about them.  The wavelength is $\lambda = 100$~mm (3~GHz).}
@@ -157,70 +137,84 @@ circular & 32 & equally spaced on a circle of radius 400~mm $=4\lambda$ & $20^\c
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{figs/layouts.pdf}
-\caption{Element layouts.  Left: the double cross.  Middle: the regular octagon (\cref{thm:oct}).  Right: the circular array, drawn at a smaller
-scale; the dotted circle shows the size of the nine-element arrays.}
+\includegraphics[width=0.8\textwidth]{figs/layouts.pdf}
+\caption{Element layouts of the double cross (left) and the regular octagon (right).}
 \label{fig:layouts}
 \end{figure}
 
-\paragraph{Method of proof.}  \Cref{thm:dc} is a statement about uncountably many runs (one for
-each focus angle and each tie rule), and each run is a non-smooth process: which sidelobe is
-corrected next depends discontinuously on the current pattern.  Our proof follows the pattern of
-Tucker's computer-assisted proof that the Lorenz attractor exists~\cite{Tucker1999,Tucker2002}, and
-of Hales' proof of the Kepler conjecture~\cite{Hales2005}: an exact argument reduces the theorem to
-finitely many explicit inequalities over compact sets, and these are verified with interval
-arithmetic and adaptive subdivision~\cite{Moore1966,Tucker2011}.  Here the reduction is algebraic.
-After any fixed sequence of corrections the pattern is a fixed linear function of the initial
-steering weights (\cref{lem:rows}), so the runs for all focus angles in a small interval can be
-followed together, as paths in a finite tree of possible correction sequences.
+\paragraph{Method of proof.}  \Cref{thm:main} is a statement about uncountably many runs (one for
+each focus angle and each tie rule), and each run is a non-smooth process, since which sidelobe is
+corrected next depends discontinuously on the current pattern.  The termination part of our proof
+follows the pattern of Tucker's computer-assisted proof that the Lorenz attractor
+exists~\cite{Tucker1999,Tucker2002}, and of Hales' proof of the Kepler
+conjecture~\cite{Hales2005}.  An exact argument reduces the theorem to finitely many explicit
+inequalities over compact sets, and these are verified with interval arithmetic and adaptive
+subdivision~\cite{Moore1966,Tucker2011}.  Here the reduction is algebraic.  After any fixed
+sequence of corrections the pattern is a fixed linear function of the initial steering weights
+(\cref{lem:rows}), so the runs for all focus angles in a small interval can be followed together,
+as paths in a finite tree of possible correction sequences.  The part about the level at the stop
+needs no computation.  It combines a discrete argument on the grid with a bound on the curvature of
+the pattern.  A loop invariant that ties the variables of the program to the run turns the two
+parts into the triple.
+
+\paragraph{From points to regions.}  Both parts of the proof face the same difficulty.  Anything
+that is evaluated, by a computer or by hand, is evaluated at finitely many points, while the theorem
+is about a continuum.  The proof crosses this gap twice, in two different variables, and both times
+with the same tool, an explicit bound on a second derivative.
+\begin{itemize}
+\item \emph{In the focus angle} (step A2).  The checker evaluates each sample and its first
+derivative at the midpoint of a small interval of focus angles.  Taylor's theorem with the remainder,
+together with a bound on the second derivative with respect to the focus (\cref{lem:taylor}), turns
+these values at one point into an interval that contains the sample for every focus angle in the
+interval.  This is how finitely many evaluations cover all real focus angles.
+\item \emph{In the look direction} (step B2).  The method samples the pattern at the 1000 grid
+directions only, and its test compares the samples with a threshold lowered by a margin $\delta$
+(\cref{def:test}).  A bound on the second derivative with respect to the direction (\cref{lem:curv})
+and the chord bound (\cref{lem:chord}) turn two neighbouring samples into a bound on the true pattern
+at every direction between them.  This is how a test that sees only the grid controls every real
+direction, and it is what the margin $\delta$ pays for.
+\end{itemize}
 
 Unlike the original proofs of Tucker and Hales, our interval checker is not trusted code.  It is
 a function defined in higher-order logic and proved sound in Isabelle/HOL~\cite{Paulson1990Next700,NipkowPW02},
 and it is then executed by Isabelle's code generator~\cite{HaftmannN10}.  This is the approach of
 Immler's verified ODE solver, which formally re-checked the computational part of Tucker's
 proof~\cite{Immler18}, and of the verified nonlinear inequalities of the Flyspeck
-project~\cite{SolovyevH13,Hales2017}.  \Cref{thm:circ} rests on a certificate from linear
-programming whose arithmetic is also checked by Isabelle.  \Cref{thm:hoare} uses the
-interaction-tree semantics of Isabelle/UTP~\cite{XiaEtAl2020,FosterHW24,FosterUTP19} and its
-verification-condition generator, as in our earlier work on numerical methods~\cite{BryantHF26}.
+project~\cite{SolovyevH13,Hales2017}.
 
-\paragraph{What is trusted.}  The Isabelle kernel, and, for \cref{thm:dc,thm:oct,thm:circ}, the code
-generator and the ML compiler that evaluate the checker.  Isabelle records this dependence: the
-oracle set of these theorems is exactly \{\thy{Code\_Generator.holds},
-\thy{Code\_Generator.holds\_by\_evaluation}\}.  The general Hoare triple of \cref{sec:hoare} depends
-on no oracle.  All results concern exact real arithmetic; \cref{sec:fp} explains how a
-floating-point implementation differs.
+\paragraph{What is trusted.}  The trusted base is the Isabelle kernel.  For the termination part of
+\cref{thm:main} it also includes the code generator and the ML compiler that evaluate the checker.
+Isabelle records this dependence, since the oracle set of the theorem is exactly
+\{\thy{Code\_Generator.holds}, \thy{Code\_Generator.holds\_by\_evaluation}\}.  The level at the stop,
+\cref{thm:guarantee}, and the triple for an arbitrary array that has been proved to stop
+(\cref{sec:proof}, Part~C) depend on no oracle.  All results concern exact real arithmetic, and
+\cref{sec:limits} explains how a floating-point implementation differs.
 
-\paragraph{How to read this paper.}  Each definition and theorem is stated in ordinary notation and
-then shown as Isabelle text.  The listings are copied verbatim from the theory files that Isabelle
-checked; a reader who does not read Isabelle can skip all of them.
-\Cref{sec:method} defines the method, \cref{sec:termination} discusses its stopping condition,
-\cref{sec:results} states the results, \cref{sec:proof-dc,sec:proof-circ,sec:hoare} prove them,
-and \cref{sec:related,sec:limits} discuss related work and what is not proved.
+\paragraph{How to read this paper.}  Every definition, lemma and proof is given in ordinary
+mathematics.  The main theorem is also shown as the Isabelle text that was checked
+(\cref{lst:program,lst:main,lst:main-oc}); the complete Isabelle development is available with the paper
+(\cref{app:repro}).  \Cref{sec:method} defines the method.  \Cref{sec:main} states the main theorem,
+and \cref{sec:proof} proves it end to end.  \Cref{sec:partA} gives the details of the interval
+checker that the termination part uses.  \Cref{sec:numerics} reports simulations of other
+geometries, and \cref{sec:related,sec:limits} discuss related work and what is not proved.
 
 \section{The method}\label{sec:method}
 
 \subsection{Arrays, patterns and the grid}
 
 An array has $N$ isotropic elements at positions $p_j = (x_j, y_j) \in \R^2$, $j = 0, \dots, N-1$,
-and radiates at wavelength $\lambda$; in all our examples $\lambda = 0.1$~m (3~GHz), so the
+and radiates at wavelength $\lambda$.  In all our examples $\lambda = 0.1$~m (3~GHz), so the
 wavenumber is $k = 2\pi/\lambda = 20\pi$~m$^{-1}$.  In the far field, the response in the azimuth
 $\varphi$ to the weights $w \in \C^N$ is the \emph{array factor}
 \begin{equation}\label{eq:pattern}
 F_w(\varphi) = \sum_{j=0}^{N-1} a_j(\varphi)\, w_j, \qquad
 a_j(\varphi) = e^{\mathrm{i} k (x_j \cos\varphi + y_j \sin\varphi)} .
 \end{equation}
-The vector $a(\varphi)$ is the \emph{steering vector}.  The method looks at $F$ only on the grid
-$\varphi_m = 2\pi m/M$, $m \in \Z_M = \{0, \dots, M-1\}$, with $M = 1000$ (spacing $0.36^\circ$),
-through the powers $P_w(m) = |F_w(\varphi_m)|^2$.  Grid indices are taken modulo $M$, so $m-1$ and
-$m+1$ are the neighbours of $m$ on the circle.
-
-The formal versions (\cref{lst:basics}) use the names \thy{steer}, \thy{patt} and \thy{sq} for
-$a$, $F$ and $P$.  An array is a function \thy{p} from element indices to positions together with
-its element count \thy{N}; weights are written \thy{c}.  The functions \thy{cis} and \thy{cnj} are
-$\theta \mapsto e^{\mathrm{i}\theta}$ and complex conjugation.
-
-\lstinputlisting[caption={The pattern (\thy{Perturbative\_Basics.thy}).}, label=lst:basics]{listings/basics.thy}
+The vector $a(\varphi)$ is the \emph{steering vector}.  We call $|F_w(\varphi)|^2$, for real
+$\varphi$, the \emph{true pattern}.  The method looks at it only on the grid
+$\varphi_m = 2\pi m/M$, $m \in \Z_M = \{0, \dots, M-1\}$, with $M = 1000$ (spacing
+$h = 2\pi/M$, that is, $0.36^\circ$), through the \emph{samples} $P_w(m) = |F_w(\varphi_m)|^2$.  Grid
+indices are taken modulo $M$, so $m-1$ and $m+1$ are the neighbours of $m$ on the circle.
 
 \subsection{One correction}
 
@@ -238,21 +232,19 @@ $F_{C_s(w)}(\varphi_s) = F_w(\varphi_s) - \frac{F_w(\varphi_s)}{N}\sum_j a_j(\va
 = F_w(\varphi_s) - \frac{F_w(\varphi_s)}{N}\, N = 0$, because $|a_j(\varphi_s)| = 1$.
 \end{proof}
 
-\lstinputlisting[caption={\cref{lem:null} in Isabelle (proof omitted).}]{listings/corr_null.thy}
-
 \begin{remark}[the correction is the smallest one]\label{rem:projection}
 With the inner product $\langle u, v\rangle = \sum_j u_j \bar v_j$ we have
 $F_w(\varphi_s) = \langle w, \ab(\varphi_s)\rangle$ and $\|\ab(\varphi_s)\|^2 = N$, so $C_s$ is the
-orthogonal projection of $w$ onto the hyperplane $\{v : F_v(\varphi_s) = 0\}$.  It is therefore the
+orthogonal projection of $w$ onto the hyperplane $\{v \mid F_v(\varphi_s) = 0\}$.  It is therefore the
 smallest change of the weights that puts a null at $\varphi_s$, as in the classical null synthesis of
 Steyskal~\cite{Steyskal1982}, and
-$\|C_s(w)\|^2 = \|w\|^2 - |F_w(\varphi_s)|^2/N$: corrections never increase the norm of the weights.
-This is used, in the form $\|C_s(w)\| \le \|w\|$, only in \cref{sec:changed}.
+$\|C_s(w)\|^2 = \|w\|^2 - |F_w(\varphi_s)|^2/N$, so corrections never increase the norm of the weights.
+This is used, in the form $\|C_s(w)\| \le \|w\|$, in step B2 of the proof (\cref{sec:proof}).
 \end{remark}
 
-The next lemma is the key to everything that follows: the effect of any fixed sequence of
-corrections on the pattern is linear in the weights it started from, with coefficients that do not
-depend on those weights.
+The next lemma is the key to the termination proof.  The effect of any fixed sequence of corrections
+on the pattern is linear in the weights it started from, with coefficients that do not depend on
+those weights.
 
 \begin{lemma}[rows]\label{lem:rows}
 Let $g(m,s) = \frac1N \sum_j a_j(\varphi_m)\ab_j(\varphi_s)$.  For a sequence of corrections
@@ -267,655 +259,599 @@ By induction on $\sigma$, using $F_{C_s(v)}(\varphi_m) = F_v(\varphi_m) - g(m,s)
 which follows from the definitions by expanding the sum.
 \end{proof}
 
-In Isabelle a sequence of corrections is a list with the most recent correction first, and
-\thy{exc p N c $\sigma$} applies the corrections $\sigma$ to the weights \thy{c} (\cref{lst:rows}).
-
-\lstinputlisting[caption={Rows and \cref{lem:rows}.}, label=lst:rows]{listings/rows.thy}
-\lstinputlisting{listings/rows_lemma.thy}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/run_double_cross.pdf}
+\caption{A run of \cref{alg:method} on the double cross, focus $17.9^\circ$.  Both panels show the
+level $10\log_{10}(|F_w(\varphi)|^2/\max_q P_w(q))$ against the azimuth $\varphi$, with $-40$~dB at the
+centre and $0$~dB at the rim; the dashed circle is $-20$~dB.  On the left is the initial pattern,
+whose loudest sidelobe is at $-7.3$~dB.  On the right is the pattern after 10 corrections, when the
+method stops.  The shaded arc is the main lobe, the arc around the main peak on which the true
+pattern stays above $c - 2\delta$ (here $-20.6$~dB).  Outside it the true pattern is at most
+$-20.3$~dB.  The marks on the rim are the directions of the 10 corrections, numbered in the order in
+which they were made.  Each correction put a null in its direction in the pattern of that moment.
+Later corrections move these nulls, so the final pattern need not vanish at the marks.  The
+directions near $171^\circ$ and $207^\circ$ were corrected twice (corrections 1 and 7, and 5 and 9),
+because a sidelobe grew back there.  (Floating-point simulation.)}
+\label{fig:run}
+\end{figure}
 
 \subsection{The loop}\label{sec:loop}
 
-The method has the following inputs: the array; a focus angle $t \in \R$; a guard band, given by a
-half-width $\Delta \in (0, \pi)$ or absent; and two \emph{tie rules} $\tau_m$ and $\tau_s$, functions
-that choose an element from every nonempty finite set of grid indices.  Let
+The method has three inputs.  These are the array, a focus angle $t \in \R$, and two \emph{tie
+rules} $\tau_m$ and $\tau_s$, functions that choose an element from every nonempty finite set of
+grid indices.  It also has a parameter, the margin $\delta > 0$, which is fixed for each array.  Let
 $\dist(\alpha, \beta) = |\alpha - \beta - 2\pi\,\mathrm{round}((\alpha-\beta)/2\pi)| \in [0,\pi]$ be
-the distance of two angles on the circle.  For weights $w$ define:
+the distance of two angles on the circle.
 
+\begin{definition}[the test]\label{def:test}
+For weights $w$ we define the following.
 \begin{itemize}
-\item the \emph{strict peaks}: $\Pk(w) = \{ m : P_w(m) > P_w(m-1) \text{ and } P_w(m) > P_w(m+1)\}$;
-\item the \emph{main lobe}: $m_0(w) = \tau_m\bigl(\argmin_{m \in \Pk(w)} \dist(\varphi_m, t)\bigr)$,
-the strict peak nearest to the focus;
-\item \emph{outside the band}: $\dist(\varphi_m, t) > \Delta$ (true for every $m$ if there is no band);
-\item the \emph{eligible sidelobes}: $\El(w)$, the set of $m \in \Pk(w)$ with $m \neq m_0(w)$,
-$P_w(m) > \max_q P_w(q) / 100$, and $m$ outside the band;
-\item the \emph{selected sidelobe}: $s(w) = \tau_s\bigl(\argmax_{m \in \El(w)} P_w(m)\bigr)$.
+\item A grid index $m$ is a \emph{peak} if $P_w(m) \ge P_w(m-1)$ and $P_w(m) \ge P_w(m+1)$, and at
+least one of the two inequalities is strict.  We write $\Pk(w)$ for the set of peaks.
+\item The \emph{main peak} is $m_0(w) = \tau_m\bigl(\argmin_{m \in \Pk(w)} \dist(\varphi_m, t)\bigr)$,
+the peak nearest to the focus.
+\item The \emph{level} is $c(w) = \max_q P_w(q)/100$, and the \emph{threshold} is $c(w) - \delta$.
+A sample $P_w(m)$ is above $-20$~dB exactly when $P_w(m) > c(w)$.
+\item The \emph{eligible sidelobes} $\El(w)$ are the peaks $m \notin \{m_0(w) - 1, m_0(w), m_0(w) + 1\}$
+with $P_w(m) > c(w) - \delta$.
+\item The \emph{selected sidelobe} is $s(w) = \tau_s\bigl(\argmax_{m \in \El(w)} P_w(m)\bigr)$.
 \end{itemize}
-The condition $P_w(m) > \max_q P_w(q)/100$ says that the level $10\log_{10}(P_w(m)/\max_q P_w(q))$
-is above $-20$~dB.
+\end{definition}
 
 \begin{algorithm}[t]
 \caption{The perturbative method (one beam, one correction per iteration).}\label{alg:method}
 \begin{algorithmic}[1]
-\State $w \gets \ab(t)$ \Comment{unit amplitudes; the phases steer the beam to $t$}
+\State $w \gets \ab(t)$; $n \gets 0$ \Comment{unit amplitudes; the phases steer the beam to $t$}
 \While{$\El(w) \neq \emptyset$}
-  \State $w \gets C_{s(w)}(w)$ \Comment{null the loudest eligible sidelobe}
+  \State $w \gets C_{s(w)}(w)$; $n \gets n + 1$ \Comment{null the loudest eligible sidelobe}
 \EndWhile
-\State \Return $w$
+\State \Return $w$, $n$
 \end{algorithmic}
 \end{algorithm}
 
-\Cref{alg:method} is the method.  It has no iteration cap.  Its \emph{run} is the sequence
+\Cref{alg:method} is the method.  It has no iteration cap, and $n$ only counts the corrections.
+Its \emph{run} is the sequence
 $w_0 = \ab(t)$ and $w_{n+1} = w_n$ if $\El(w_n) = \emptyset$, $w_{n+1} = C_{s(w_n)}(w_n)$
 otherwise.  The run \emph{stops within $D$ corrections} if $\El(w_n) = \emptyset$ for some
-$n \le D$.  \Cref{alg:method} is the MATLAB code \thy{perturb\_method\_v25b.m} of the project,
-restricted to one beam, no prescribed null and one correction per iteration, with its strict-peak
-rule (\thy{findpeaks\_fast}) and in exact arithmetic.  \Cref{fig:run} shows a run.
+$n \le D$.  \Cref{fig:run} shows a run.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\textwidth]{figs/run_double_cross.pdf}
-\caption{A run of \cref{alg:method} for the double cross, focus $17.9^\circ$, guard band
-$30^\circ$ (shaded).  Top: the level $10\log_{10}(P_w(m)/\max_q P_w(q))$ of the initial pattern;
-the loudest sidelobe outside the band is at $-7.3$~dB.  Bottom: after 10 corrections, at the
-directions marked at the bottom, every strict peak outside the band is below $-20$~dB and the method
-stops.  (Floating-point simulation; Isabelle's interval evaluation of the same run gives the same
-ten corrections.)}
-\label{fig:run}
-\end{figure}
+This is the precise form of the rule ``repeat until every sidelobe is at or below $-20$~dB'' of the
+introduction.  The method stops when the test passes at the grid points, that is, when no peak of
+the samples, apart from the main peak and its two neighbours, is above $c - \delta$.  That the true
+pattern is then at or below the $-20$~dB level $c$ outside the main lobe (\cref{def:lobe}), between
+the grid points as well, is part of \cref{thm:main}, and the margin $\delta$ is what makes it true.  Each part of the test has a
+reason.
 
-The formal definitions are in \cref{lst:algorithm}.  Two names need explanation.
-\thy{in\_band band t m} means ``$m$ is in the sidelobe region'', that is, outside the guard band;
-\thy{band} is \thy{None} for no band and \thy{Some $\Delta$} for the half-width $\Delta$.
-\thy{tie\_rule tm ts} says only that each of the two functions picks an element of every nonempty
-finite set; nothing else is assumed about them.
+\emph{Flat tops.}  Every strict local maximum is a peak, and a flat top of two equal samples has
+two peaks, its two ends.  This is what makes \cref{lem:walk} true, since a stretch of samples whose
+largest value sits on two equal neighbours contains no strict local maximum.  It is also why the two
+neighbours of the main peak are set aside with it.
+When the top of the main lobe is flat over two samples, both are peaks, and the second one must not
+be corrected.
 
-\lstinputlisting[caption={The method (\thy{Algorithm.thy}).}, label=lst:algorithm]{listings/algorithm.thy}
+\emph{The margin.}  The threshold is $c - \delta$ rather than $c$.  The margin pays for the
+curvature of the pattern between two samples.  Between two neighbouring samples the pattern rises
+at most $\delta$ above the higher one (step B2 in \cref{sec:proof}), so a sidelobe whose samples
+are at or below $c - \delta$ is at or below $c$ everywhere.  For the double cross
+$\delta = 23/1024$ and for the octagon $\delta = 9/512$, in units in which $|F_w|^2 \le N^2 = 81$.  In
+our simulations of the double cross this lowers the threshold at the stop by about $0.2$ to
+$0.35$~dB.
 
-\section{The stopping condition}\label{sec:termination}
-
-\subsection{What the stopping test says}
-
-When the loop exits, $\El(w) = \emptyset$, which unfolds to the following.
-
-\begin{lemma}\label{lem:stopped}
-If $\El(w) = \emptyset$, then every strict peak $m \neq m_0(w)$ outside the band satisfies
-$10\log_{10}(P_w(m)/\max_q P_w(q)) \le -20$.
-\end{lemma}
-
-This is the test that the code implements; call it~(I).  The specification that one usually has in
-mind is stronger:
-\begin{itemize}
-\item[(S)] every grid direction outside the band satisfies $P_w(m) \le \max_q P_w(q)/100$.
-\end{itemize}
-(S) implies (I), but not conversely: (I) looks only at strict peaks.  A sidelobe whose peak lies
-inside the band can have a skirt that extends outside the band above $-20$~dB without being a strict
-peak there, and (I) does not see it.  \Cref{thm:circ} is about (S); \cref{thm:dc,thm:hoare} are about~(I).
-
-\subsection{The parts of the condition}
-
-Each part of the stopping test matters for whether and how the loop stops.
+\emph{No guard band.}  No sector around the focus is exempt from the test.  Everything that is not
+joined to the main peak is a sidelobe, and the main lobe is whatever is joined to the main peak above
+$c - 2\delta$ (\cref{def:lobe}).
 
 \emph{The threshold is relative to the current maximum.}  Every correction changes the main lobe as
-well as the sidelobes, so the threshold $\max_q P_w(q)/100$ moves from one iteration to the next.
-
-\emph{The guard band.}  The main lobe has a width.  Without a band, every strict peak except the one
-nearest the focus counts as a sidelobe, including peaks on the flank of a broad main lobe.
-
-\emph{The grid.}  The test looks at the pattern only at the $M = 1000$ grid directions, and there only
-at strict peaks.  The focus is not restricted to the grid: the theorems hold for every real focus
-angle.  \Cref{sec:unseen} describes what the test does not see.
+well as the sidelobes, so $c(w)$ moves from one iteration to the next.
 
 \emph{Ties.}  Two peaks can be at the same distance from the focus, or have the same power.  For
-symmetric arrays such exact ties occur, for instance when the focus lies on a symmetry axis.  The
-code breaks ties by taking the first index, as MATLAB's \texttt{min} and \texttt{sort} do; our
-theorems hold for every tie rule, so they cover this rule and any other.
+symmetric arrays such exact ties occur, for instance when the focus lies on a symmetry axis.  A
+MATLAB implementation breaks ties by taking the first index.  Our theorems hold for every tie rule,
+so they cover this rule and any other.
 
-\subsection{Why the loop need not stop}
 
-The norm of the weights decreases at every correction (\cref{rem:projection}), but this does not
-force termination, because the stopping test is relative: the pattern can shrink as a whole while
-keeping a sidelobe above the threshold.  Two phenomena show that the stopping condition deserves
-attention.
 
-\emph{The condition can be unsatisfiable.}  For the circular array, \cref{thm:circ} shows that no
-weights at all satisfy (S) for a $20^\circ$ or $30^\circ$ band.
+\section{The main theorem}\label{sec:main}
 
-\emph{The loop can stop for a bad reason.}  The test can also be met by destroying the beam.
+A total-correctness Hoare triple $[P]\;S\;[Q]$ says that the program $S$, started in any state that
+satisfies $P$, stops in a state that satisfies $Q$~\cite{Hoare1969,Floyd1967}.  For
+\cref{alg:method} the inputs $t$, $\tau_m$ and $\tau_s$ are fixed, and the final state consists of
+the weights $w$ and the number $n$ of corrections.  The postcondition uses the level $c(w)$ and the
+main peak $m_0(w)$ of \cref{def:test}, and the main lobe.
 
-\begin{proposition}[a degenerate stop]\label{prop:collinear}
-Suppose that all elements lie on the $x$-axis, that the focus $t = \varphi_m$ is a grid direction
-with $m \notin \{0, M/2\}$ that is a strict peak of the initial pattern, that $\dist(-t, t) > \Delta$,
-and that the tie rule selects the mirror index $M - m$ in the first iteration.  Then
-$w_1 = 0$, and the run stops after one correction with the zero pattern.
-\end{proposition}
+\begin{definition}[main lobe]\label{def:lobe}
+The \emph{main lobe} of $w$ is the set of real directions that are joined to the main peak
+$\varphi_{m_0(w)}$, modulo $2\pi$, by an arc on which $|F_w|^2 > c(w) - 2\delta$.
+\end{definition}
 
-\begin{proof}
-Since $y_j = 0$, $a_j(-\varphi) = a_j(\varphi)$ for all $\varphi$.  Hence
-$P_{w_0}(M-m) = P_{w_0}(m) = |\sum_j a_j(t)\ab_j(t)|^2 = N^2$, the largest possible value, and
-$M - m$ is a strict peak because the grid is symmetric under $m \mapsto M - m$.  The main lobe is
-$m$ (distance $0$ from the focus), and $M - m$ lies outside the band, so $M - m$ is eligible and
-as loud as any peak.  If it is selected, then $w_1 = \ab(t) - \frac{N}{N}\ab(-t) = 0$.  The zero
-pattern has no strict peaks, so $\El(w_1) = \emptyset$.
-\end{proof}
-
-So ``the method stops'' and ``the method succeeds'' are different statements.  Our theorems are about
-the first, together with the sidelobe property of \cref{lem:stopped} at the stop; they say nothing
-about the level of the main lobe at the end.  (\Cref{prop:collinear} is not formalized.)
-
-\subsection{What the test does not see}\label{sec:unseen}
-
-Two angles occur in the theorems.  The focus $t$ is arbitrary: \cref{thm:dc,thm:oct} hold for every
-real $t$, because each interval of foci in the proof is covered completely (\cref{prop:sound}).  The
-look direction $\varphi$ is not: the method evaluates the pattern only at the grid directions
-$\varphi_m$, and its test, and hence \cref{lem:stopped}, concerns only those $M$ values and only
-their strict peaks.  At the stop, the pattern can be above $-20$~dB in three ways that the test does
-not see.
-
-The numbers below come from a floating-point simulation with the $30^\circ$ band (without a band the
-runs are the same), at 4{,}501 equally spaced focus angles in $[0, \pi/4]$ and at the focus angles
-where the sequence of corrections changes, located by bisection.  At each stop the pattern was
-evaluated on a grid 64 times finer.  They are observations, not theorems.
-
-\emph{The main lobe is wider than the band.}  Both arrays are about one wavelength across.  Just
-outside the $30^\circ$ band the stopped pattern is between $-4.5$ and $-2.3$~dB for the double cross,
-and between $-4.0$ and $-2.7$~dB for the octagon; this is the flank of the main lobe.  So (S) fails at
-every stop that we simulated, and for these arrays only the implemented test~(I) can be met.
-
-\emph{Flat tops.}  A sidelobe whose top falls on two adjacent grid points with equal values has no
-strict peak, so the test does not see it.  This does happen.  As the focus moves, the top of a
-sidelobe moves from one grid point to the next; on the way the difference of the two values changes
-sign, and by the intermediate value theorem there is a focus at which it is zero.  If that sidelobe
-is the only one still above $-20$~dB, the run stops there without correcting it.  We found 82 such
-focus angles for the double cross, where the missed sidelobe is between $-20.0$ and $-5.2$~dB, and 15
-for the octagon, between $-19.5$ and $-15.2$~dB.  For the double cross near $t = 0.312^\circ$ the run
-stops after no correction at all, with a sidelobe at $-5.2$~dB.  These focus angles are isolated, but
-the theorems cover them, and at them the method stops early.
-
-\emph{Between grid points.}  The test compares grid values with the largest grid value.  When a
-sidelobe ends exactly at the threshold, its true maximum between two grid points can lie slightly
-above $-20$~dB.  For the double cross we found 8 such stops, with an excess of at most $0.0004$~dB;
-for the octagon we found none.
-
-None of this affects \cref{thm:dc,thm:oct}, which are about stopping.  It limits what the stop
-means.  \Cref{sec:changed} removes both gaps by changing the test.
-
-\subsection{Exact and floating-point arithmetic}\label{sec:fp}
-
-Our theorems concern the method in exact real arithmetic.  A floating-point implementation can also
-stop for reasons that have nothing to do with the pattern.  As the weights shrink, the computed
-powers eventually underflow, the levels in decibels become $-\infty$ or \texttt{NaN}, and the
-comparisons that define $\El(w)$ become false.  In a floating-point simulation of the circular array
-of \cref{thm:circ} without a guard band, the implemented code ran for 35{,}414 corrections and then
-stopped in this way, with a sidelobe still at about $-3$~dB.  This is an observation, not a theorem.
-For the double cross the runs stop after at most 20 corrections, and in our simulations nothing of
-this kind happens, but we have not proved a floating-point version of \cref{thm:dc}.
-
-\subsection{The hypotheses of our theorems}
-
-For definiteness, everything we prove is about \cref{alg:method} with: exact arithmetic; the grid
-$M = 1000$; the threshold $-20$~dB relative to the current maximum on the grid; strict peaks; the
-main lobe defined as the strict peak nearest the focus; one correction per iteration at a loudest
-eligible peak; arbitrary tie rules; initial weights $\ab(t)$; and element positions equal to the
-binary64 values given in \cref{app:positions}.
-
-\section{Results}\label{sec:results}
-
-\begin{theorem}[the double cross stops]\label{thm:dc}
-Let $p$ be the double cross (\cref{app:positions}), $N = 9$.  For every focus angle $t \in \R$, for
-the guard band $\Delta = 30^\circ$ and for no band, and for all tie rules $\tau_m$, $\tau_s$, the run
-of \cref{alg:method} stops within 20 corrections.
+\begin{theorem}[main theorem]\label{thm:main}
+Let the array be the double cross with $\delta = 23/1024$ and $D = 26$, or the regular octagon with
+$\delta = 9/512$ and $D = 14$ (\cref{app:positions}).  For every focus angle $t \in \R$ and all tie
+rules $\tau_m$, $\tau_s$,
+\[ [\,\mathrm{true}\,]\ \ \text{\cref{alg:method}}\ \
+   [\,\text{(a)} \wedge \text{(b)} \wedge \text{(c)} \wedge \text{(d)}\,] , \]
+where, for the final $w$ and $n$,
+\begin{enumerate}
+\item[(a)] $n \le D$ and $w = w_n$,
+\item[(b)] $P_w(m) \le c(w) - \delta$ for every peak $m \notin \{m_0(w) - 1, m_0(w), m_0(w) + 1\}$,
+\item[(c)] $|F_w(\varphi)|^2 \le c(w)$ for every real direction $\varphi$ outside the main lobe of $w$,
+\item[(d)] $\|w\|^2 \le N$.
+\end{enumerate}
 \end{theorem}
 
-\lstinputlisting[caption={\Cref{thm:dc} (\thy{Double\_Cross\_Final.thy}).  \thy{dcp} is the double
-cross; $\pi/6 = 30^\circ$.}, label=lst:dc]{listings/dc_final.thy}
+So (a) bounds the number of corrections, (b) is the stopping test, (c) is the sidelobe level at
+every real direction, and (d) says that the corrections never increase the norm of the weights,
+which is $N$ at the start.  In (c) the pattern is at or below $-20$~dB relative to the largest
+sample, and so also relative to the maximum of the true pattern, which is at least as large.  The
+main lobe contains the largest sample and the maximum of the true pattern (\thy{gstopped\_top}), so
+it rises to 0~dB, and $c(w) - 2\delta$ is only the level at which it ends.  The Isabelle text
+(\cref{lst:main,lst:main-oc}) states (c) in the equivalent form that every direction above $c(w)$ lies
+in the main lobe.
 
-The bound 20 is the depth of the deepest branch that the proof explores, over all focus angles and
-all tie rules.  For one tie rule (the first index, as in MATLAB) and in floating point, the runs use
-at most 16 corrections (\cref{fig:focus}); the bound of the theorem also covers the other tie rules,
-whose runs can be longer.
+The bounds 26 and 14 are the depths of the deepest branches that the proof explores, over all focus
+angles and all tie rules.  With the first-index tie rule and in floating point, the runs use at most
+19 and 8 corrections (\cref{fig:focus}).
+
+\Cref{lst:main,lst:main-oc} are the theorem as Isabelle states it, and \cref{lst:program} is the
+program it is about.  They are written in Isabelle/ITrees~\cite{FosterHW24}, the framework for
+imperative programs that we used to verify numerical methods~\cite{BryantHF26}.  Its programs denote interaction trees~\cite{XiaEtAl2020},
+\thy{H[P] S [Q]} is its total-correctness triple, loops carry invariants and variants, and its
+method \thy{vcg} reduces a triple to verification conditions in higher-order logic.
+\Cref{lst:program} is \cref{alg:method} as a program of this framework.  Its arguments are the element positions \thy{p}, the number of elements
+\thy{N}, the margin \thy{dl}, the tie rules \thy{tm} and \thy{ts}, and the focus \thy{t}.  It starts
+from the steering weights \thy{cnj (steer p t j)} and runs the scan \thy{gscan}, which computes the
+samples \thy{P}, their largest value \thy{Pmax}, the peaks, the main peak \thy{m0} and the eligible
+set \thy{E} in five passes over the grid (\thy{GPerturbative\_UTP.thy}).  While \thy{E} is not empty,
+it finds the largest eligible sample \thy{best} and the set \thy{Ls} of indices that attain it,
+chooses one of them with \thy{ts}, corrects there, counts the correction and scans again.  The two
+inner loops carry invariants, in which \thy{x = old:x} says that the loop does not change \thy{x}
+and \thy{below R k} is the set of indices \thy{q < k} with \thy{R q}.
+
+\Cref{lst:main,lst:main-oc} are the triple for the two arrays.  \thy{dcp} and \thy{ocp} are the
+positions (\cref{app:positions}), the number of elements is $N = 9$, and the margin $\delta$ is
+written out.  In the postcondition \thy{n}, \thy{w} and \thy{m0} are the program's variables for
+the number of corrections, the weights and the main peak.  \thy{grun dcp 9 (23 / 1024) None tm ts t
+n} is the weight vector $w_n$ of the run, where \thy{None} says that there is no guard band, and
+\thy{fmains dcp 9 w t} is the set of peaks nearest to the focus, from which \thy{tm} chooses the main
+peak.  \thy{is\_fpeak} is the peak test of \cref{def:test}, \thy{prev\_idx} and \thy{next\_idx} are
+the neighbours $m - 1$ and $m + 1$, \thy{sq dcp 9 w m} is the sample $P_w(m)$, \thy{sqmax} is the
+largest sample, \thy{pw dcp 9 w $\varphi$} is the true pattern $|F_w(\varphi)|^2$, and \thy{nrm 9 w}
+is $\|w\|^2$.  \thy{lift q y} says that \thy{y} is $\varphi_q$ plus a multiple of $2\pi$.  The first
+two conjuncts of the postcondition are (a), the third says that \thy{m0} is the main peak, and the
+last three are (b), (c) and (d).  \thy{tie\_rule tm ts} says only that the tie rules pick an element of every nonempty finite set.  The proofs are
+one line each, because the work is done by the rest of the development.  \thy{gperturb\_correct} is
+the triple for an arbitrary array whose run is known to stop (Part C of \cref{sec:proof}).  It does
+not prove termination.  Its hypotheses are that the run stops within $D$ corrections, which \thy{gdouble\_cross\_stops\_no\_band} assembles from the
+3{,}232 interval lemmas of \cref{sec:computation}, and the margin condition~\eqref{eq:margin}, which
+is \thy{dc\_gam} and \thy{dc\_dl\_ok}.  \thy{dc\_dlf\_val} says that the margin, which the checker
+stores as the binary float $23 \cdot 2^{-10}$, equals $23/1024$.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{figs/corrections_vs_focus.pdf}
-\caption{Corrections used at 3{,}600 focus angles by the double cross (top) and the octagon
-(bottom), for one tie rule (first index) in a floating-point simulation, with the $30^\circ$ band;
-without the band the numbers are the same at every angle.  \Cref{thm:dc,thm:oct} bound them by 20 and
-10 for every focus angle and every tie rule.}
+\caption{Corrections used by the method at 3{,}600 focus angles, on the double cross (top)
+and the octagon (bottom), for the first-index tie rule in a floating-point simulation.
+\Cref{thm:main} bounds them by 26 and 14 for every focus angle and every tie rule.}
 \label{fig:focus}
 \end{figure}
 
-The same holds for a second nine-element array, the regular octagon: a centre element and eight
-elements at distance 48.8~mm, at the angles $k\pi/4$.  So that the symmetry argument of
-\cref{sec:symmetry} applies exactly, its positions are the binary64 numbers $(\pm a, 0)$,
-$(0, \pm a)$ and $(\pm b, \pm b)$, with $a$ the binary64 number nearest 48.8~mm and $b$ the one nearest
-$a/\sqrt2$ (\cref{app:positions}); the diagonal elements are then within $10^{-17}$~m of the circle.
+\lstinputlisting[float=tp, caption={\Cref{alg:method} as a program (\thy{GPerturbative\_UTP.thy}).  The
+scan \thy{gscan} is not shown.}, label=lst:program]{listings/g_perturb.thy}
+\lstinputlisting[float=tp, caption={\Cref{thm:main} for the double cross
+(\thy{GDouble\_Cross\_UTP.thy}).}, label=lst:main]{listings/gdc_triple.thy}
+\lstinputlisting[float=tp, caption={\Cref{thm:main} for the octagon (\thy{GOctagon\_UTP.thy}).},
+label=lst:main-oc]{listings/goc_triple.thy}
 
-\begin{theorem}[the octagon stops]\label{thm:oct}
-Let $p$ be the octagon (\cref{app:positions}), $N = 9$.  For every focus angle $t \in \R$, for the
-guard band $\Delta = 30^\circ$ and for no band, and for all tie rules $\tau_m$, $\tau_s$, the run of
-\cref{alg:method} stops within 10 corrections.
-\end{theorem}
+\section{Total correctness of the perturbative method}\label{sec:proof}
 
-\lstinputlisting[caption={\Cref{thm:oct} (\thy{Octagon\_Final.thy}).  \thy{ocp} is the octagon.},
-label=lst:oct]{listings/oc_final.thy}
+Total correctness means that the method stops on every input and that its result meets its
+specification, here the postcondition $Q$ of \cref{thm:main}.  This section proves \cref{thm:main} in one place,
+in ordinary mathematics.  Every step is either an
+elementary argument given here, or a lemma whose proof is given here, or, for the inner workings of
+the interval checker, a statement whose proof is given in \cref{sec:partA}.  Every step is also a
+theorem of Isabelle.  \Cref{tab:steps} lists the steps.
 
-\begin{theorem}[the circular array cannot meet (S)]\label{thm:circ}
-Let $p$ consist of 32 elements equally spaced on the circle of radius $0.4$~m $= 4\lambda$, let the
-focus be $0$, and let $Q_\Delta = \{ m : \dist(\varphi_m, 0) > \Delta\}$ be the grid directions
-outside the band.  For every weight vector $w \in \C^{32}$,
-\[ \max_{m \in Q_{20^\circ}} |F_w(\varphi_m)| \ \ge\ 0.1614\, \max_{m} |F_w(\varphi_m)|, \qquad
-   \max_{m \in Q_{30^\circ}} |F_w(\varphi_m)| \ \ge\ 0.1286\, \max_{m} |F_w(\varphi_m)| . \]
-Consequently, if $w \neq 0$, then (S) fails for both bands: since $20\log_{10} 0.1614 \approx -15.8$
-and $20\log_{10} 0.1286 \approx -17.8$, some direction outside the band is above $-20$~dB.
-\end{theorem}
-
-\lstinputlisting[caption={\Cref{thm:circ} (\thy{Circular\_Floor.thy}, \thy{Circular\_Result.thy}).
-Angles in \thy{Qset} are in degrees; \thy{cv} is an arbitrary weight vector.}, label=lst:circ]{listings/circ_maxq.thy}
-\lstinputlisting{listings/circ_result.thy}
-
-\begin{theorem}[total correctness of the program]\label{thm:hoare}
-Write \cref{alg:method} as a while-program over the state of \cref{sec:hoare}.  If the run with
-focus $t$, band $\Delta$ and tie rules $\tau_m, \tau_s$ stops within $D$ corrections, then the
-program halts from every initial state; at the end, $n \le D$, the weights equal $w_n$, and every
-strict peak other than the main lobe and outside the band is at or below $-20$~dB.  In particular,
-this holds with $D = 20$ for the double cross and with $D = 10$ for the octagon, for every focus, both
-bands and all tie rules.
-\end{theorem}
-
-The formal statement is in \cref{lst:hoare-main,lst:hoare-dc} of \cref{sec:hoare}.
-
-\section{Proof of \texorpdfstring{\cref{thm:dc}}{Theorem 1}}\label{sec:proof-dc}
-
-\subsection{Strategy}
-
-The proof has four steps.
-\begin{enumerate}
-\item By the symmetry of the double cross, it is enough to treat focus angles in $[0, \pi/4]$
-(\cref{sec:symmetry}).
-\item Cover $[0, \pi/4]$ by the 3{,}232 intervals $[j\,2^{-12}, (j+1)\,2^{-12}]$, $j < 3232$; they
-reach $3232 \cdot 2^{-12} \approx 0.7891 > \pi/4 \approx 0.7854$.
-\item For each interval $T$, a checker explores every sequence of corrections that a run with focus
-in $T$ could make, splitting $T$ where necessary.  Success certifies that every run with focus in $T$
-stops within 20 corrections, for every tie rule (\cref{sec:tree,sec:enclosures,sec:classify,sec:search}).
-\item The checker succeeds on all $2 \times 3232 = 6464$ intervals (one set for each band).  Each
-success is a lemma proved inside Isabelle by evaluating the checker (\cref{sec:computation}).
-\end{enumerate}
-
-\subsection{Runs as paths in a tree}\label{sec:tree}
-
-Fix a sequence of corrections $\sigma$.  By \cref{lem:rows}, after the corrections $\sigma$ the power
-at grid index $m$, as a function of the focus, is
-\begin{equation}\label{eq:S}
-P_m(t) = S(R^\sigma_m; t), \qquad S(r; t) = \Bigl|\sum_j r_j\, e^{-\mathrm{i}\psi_j(t)}\Bigr|^2, \qquad
-\psi_j(t) = k(x_j \cos t + y_j \sin t),
+Part~A proves that the run stops within $D$ corrections,
+\begin{equation}\label{eq:T}
+\text{for every } t \in \R \text{ and all tie rules, } \El(w_n) = \emptyset \text{ for some } n \le D .
 \end{equation}
-because the initial weights are $\ab_j(t) = e^{-\mathrm{i}\psi_j(t)}$.  The rows $R^\sigma$ do not depend
-on $t$.  Therefore the state of a run is determined by its focus $t$ and by the sequence $\sigma$ of
-corrections it has made.  All runs with focus in an interval $T$ are paths in one tree: its nodes
-are correction sequences, and the children of $\sigma$ are $(\sigma, s)$ for the indices $s$ that a
-run in the state $\sigma$ could correct next.  In Isabelle this is \thy{sq\_exc\_SS} together with
-\thy{run\_exc}, which says that the run is the initial weights corrected by the list \thy{corrs} of
-the corrections made so far.
-
-\lstinputlisting{listings/sq_rows.thy}
-\lstinputlisting{listings/run_exc.thy}
-
-\subsection{Enclosures on an interval of focus angles}\label{sec:enclosures}
-
-On an interval $T = [c - h, c + h]$ we bound $S(r; \cdot)$ by its Taylor expansion at the midpoint.
-
-\begin{lemma}[second-order bound]\label{lem:taylor}
-For $r \in \C^N$ let $B = \sum_j |r_j|$, $D = \sum_j |r_j|\gamma_j$ and
-$E = \sum_j |r_j|(\gamma_j + \gamma_j^2)$, with $\gamma_j = k\,\|p_j\|$, and let $H = 2(D^2 + BE)$.
-Then for all $t, c \in \R$,
-\[ |S(r;t) - S(r;c)| \le |S'(r;c)|\,|t - c| + \tfrac{H}{2}(t - c)^2 . \]
-\end{lemma}
-
-\begin{proof}
-Write $G(t) = \sum_j r_j e^{-\mathrm{i}\psi_j(t)}$, so that $S = |G|^2$ and $S'' = 2|G'|^2 + 2\,\mathrm{Re}(\bar G G'')$.
-Since $|\psi_j'| \le \gamma_j$ and $|\psi_j''| \le \gamma_j$, we have $|G| \le B$, $|G'| \le D$ and
-$|G''| \le E$, hence $|S''| \le H$.  Taylor's theorem with the Lagrange remainder gives the bound.
-\end{proof}
-
-\lstinputlisting[caption={\cref{lem:taylor} (\thy{Taylor\_Enclosure.thy}).  \thy{SS r p N t} is $S(r;t)$,
-\thy{SS1} its derivative, \thy{Hc} the constant $H$; \thy{gam p j} is $\gamma_j$.}]{listings/taylor.thy}
-\lstinputlisting{listings/hc.thy}
-
-A second bound of the same kind, with constant $H(r) + H(r')$, controls the difference
-$S(r;t) - S(r';t)$ of two powers directly.  This is sharper than subtracting two separate
-enclosures, and it is what decides the peak tests $P_m > P_{m \pm 1}$.
-
-The checker evaluates $S(r;c)$ and $S'(r;c)$ at the midpoint with interval arithmetic on binary
-floating-point numbers with outward rounding and 53-bit precision; cosines and sines are enclosed by
-the verified approximations of Isabelle's \thy{Approximation} library~\cite{Holzl2009}.  The rows
-themselves are carried along the tree as interval enclosures: every correction updates them by the
-recursion of \cref{lem:rows}, evaluated in interval arithmetic.  Lemma~\ref{lem:taylor} then gives,
-for every $t \in T$, an interval containing $P_m(t)$, and one containing $P_m(t) - P_{m\pm1}(t)$.
-
-\subsection{Classifying the grid directions at a node}\label{sec:classify}
-
-At a node $(T, \sigma)$ the checker uses these enclosures to classify every grid index $m$, in a way
-that is valid for every focus $t \in T$ simultaneously.
-\begin{itemize}
-\item $m$ is \emph{possibly a peak} (\thy{PP}) if both neighbour differences may be positive, and
-\emph{certainly a peak} (\thy{CP}) if both are certainly positive.
-\item $m$ is \emph{possibly} or \emph{certainly outside the band} (\thy{PO}, \thy{CO}), from bounds on
-$\dist(\varphi_m, t)$ over $T$; the distance is 1-Lipschitz in $t$.
-\item $m$ is \emph{excluded} (\thy{EXC}) if it lies in a run of one or two adjacent possible peaks that
-is nearer to every focus in $T$ than every other possible peak.  If such a run contains a strict peak,
-that peak is the main lobe; since two adjacent grid points cannot both be strict peaks, nothing in the
-run can be eligible.
-\item The lower bounds give $\mathrm{GL} = \max_m \underline{P_m} \le \max_q P(q)$ and the threshold
-$\mathrm{TH} = \mathrm{GL}/100$, rounded downward.  The upper bounds give $\mathrm{US}$, the largest
-upper bound $\overline{P_m}$ over the indices that could be eligible (possible peaks, possibly outside
-the band, not excluded).
-\end{itemize}
-The node is \emph{terminal} if $\mathrm{US} \le \mathrm{TH}$.  Then no index is eligible, for any focus
-in $T$ (\cref{lst:classify}, \thy{terminal\_sound}).  Otherwise the \emph{candidates} are the indices
-that could be eligible and whose upper bound reaches $\mathrm{TH}$, except those whose upper bound is
-below $\mathrm{LL}$.  Here $\mathrm{LL}$ is the largest lower bound of an index that is certainly a
-strict peak, certainly outside the band and certainly not the main lobe; such an index is louder than
-any index whose upper bound is below $\mathrm{LL}$, and eligible whenever that index is, so the latter
-cannot be selected.  Every index that some run could select is a candidate
-(\thy{sel\_cand}).
-
-\lstinputlisting[caption={Classification of a node and its two soundness lemmas (\thy{Classify.thy}).
-\thy{R} and \thy{Hb} are the row enclosures and curvature bounds of the node; \thy{lo}, \thy{hi}
-are the ends of $T$.}, label=lst:classify]{listings/classify.thy}
-\lstinputlisting{listings/terminal_sound.thy}
-\lstinputlisting{listings/sel_cand.thy}
-
-\subsection{The search and its soundness}\label{sec:search}
-
-The search (\cref{lst:verify}) starts at the root $\sigma = ()$ over an interval $T$.  At a node it
-first checks the distance bounds (\thy{all\_ok}); if the node is terminal it succeeds.  Otherwise
-it computes the candidates.  If $T$ is wider than $w_{\min} = 2^{-26}$, and either the number of
-candidates is not exactly one or the depth limit $D_{\max} = 20$ has been reached, it splits $T$ at
-its midpoint \thy{tc lo hi} and searches both halves.  If it does not split, it succeeds when there
-is no candidate, because a selected index would be a candidate; it fails when the depth limit has
-been reached; and otherwise it searches every child $(\sigma, s)$, one for each candidate $s$.  The argument \thy{f} is fuel, a bound on the recursion depth that makes \thy{verify}
-a total function.
-
-\lstinputlisting[caption={The search (\thy{Search.thy}).}, label=lst:verify]{listings/verify.thy}
-
-\begin{proposition}[soundness]\label{prop:sound}
-If the search succeeds on $[\mathrm{lo}, \mathrm{hi}]$, then for every $t \in [\mathrm{lo}, \mathrm{hi}]$
-and all tie rules the run stops within $D_{\max}$ corrections.
-\end{proposition}
-
-\begin{proof}
-We prove, by induction on the fuel, that success at a node $([\mathrm{lo},\mathrm{hi}], \sigma)$
-implies: every run whose focus lies in $[\mathrm{lo},\mathrm{hi}]$ and whose first corrections are
-$\sigma$ stops within $D_{\max}$.  At a terminal node the run's state is described by the node
-(\cref{sec:tree}), and \thy{terminal\_sound} gives $\El = \emptyset$.  At a split, the focus lies in
-one of the halves.  At a branching node, the run either has stopped, or its next correction is a
-candidate by \thy{sel\_cand}, and the child for that candidate certifies the rest of the run.  Exact
-ties need no special treatment: the candidates include every index that any tie rule could select.
-The root has $\sigma = ()$, which every run starts with.
-\end{proof}
-
-The executable checker \thy{check\_sector} (\cref{lst:sector}) computes the kernel and the curvature
-tables once and runs an implementation of the search on lists; \thy{verify\_impl\_eq} proves it equal
-to \thy{verify}.
-
-\lstinputlisting{listings/verify_sound.thy}
-\lstinputlisting[caption={The executable entry point and \cref{prop:sound} (\thy{Exec\_Search.thy}).
-\thy{q} gives the positions as binary floats and \thy{fpos q} as reals; \thy{IN} encloses $1/N$.},
-label=lst:sector]{listings/check_sector_sound.thy}
-
-\subsection{Symmetry}\label{sec:symmetry}
-
-The double cross is invariant under the rotation by $\pi/2$ and under the reflection in the line
-$y = x$; both permute its elements.  On the grid, the rotation is $m \mapsto m + 250$ and the
-reflection is $m \mapsto 250 - m$ (indices mod 1000).  Both maps preserve neighbourhoods (the
-reflection exchanges $m - 1$ and $m + 1$), and they carry distances from the focus $t$ to distances
-from $t + \pi/2$ and from $\pi/2 - t$.  They therefore carry the run with focus $t$ and tie rules
-$(\tau_m, \tau_s)$ to the run with the transformed focus and the transported tie rules, with the same
-number of corrections (\thy{all\_rules\_transport}).  Every real angle is carried into $[0, \pi/4]$ by
-these maps and the $2\pi$-periodicity of the steering vector (\thy{dc\_stops\_all}).
-
-This is one reason why \cref{thm:dc} is stated for all tie rules: the symmetry changes the tie rule,
-so a statement about one fixed rule would not transfer.
-
-\lstinputlisting[caption={The reduction of every focus angle to the first eighth of the circle (\thy{Symmetry.thy}, \thy{Double\_Cross\_Symmetry.thy}).}]{listings/transport.thy}
-\lstinputlisting{listings/dc_stops.thy}
-\lstinputlisting{listings/dc_stops_all.thy}
-
-\subsection{The computation}\label{sec:computation}
-
-Each of the 3{,}232 intervals, for each band, is one lemma.  It states that the checker succeeds and
-is proved by evaluating the compiled checker (\cref{lst:piece}).  The method \thy{dc\_eval} is
-Isabelle's \thy{computation\_check}~\cite{HaftmannN10} with logging.  The 6{,}464 lemmas are grouped
-into 24 sessions, and a final theory assembles them with the symmetry argument into \cref{thm:dc}
-(\cref{lst:dc}).
-
-\lstinputlisting[caption={One interval and its proof (generated theory \thy{DCX\_c30\_000.thy}).},
-label=lst:piece]{listings/dc_sub.thy}
-\lstinputlisting{listings/dc_piece.thy}
-
-\Cref{tab:computation} gives the size of the computation.  To make it fast we replaced the library's
-code equations for the power-of-two operations on floats (division and remainder by $2^k$, bit
-length, alignment of exponents in addition) by shift-based equations.  Each replacement is proved
-equal to the original, so it adds nothing to the trusted base.  An independent C++ implementation of
-the same checker, which is not trusted and serves only to choose the parameters, explores
-162{,}467 nodes and reports the same depth bound 20 for both bands.
+Part~B proves (b), (c) and (d) for the weights at which a run stops.  The test of \cref{def:test}
+looks only at the samples, while (c) is about every real direction, so Part~B has two steps that
+must be kept apart.  Step~B1 is about the grid points, and step~B2 is about the directions between
+them.  Step~B3 puts them together.  Part~C turns these statements about the run into the triple
+about the program.
 
 \begin{table}[t]
 \centering\small
-\begin{tabular}{@{}lrr@{}}
+\begin{tabular}{@{}lll@{}}
 \toprule
- & double cross & octagon\\
+step & what it gives & where\\
 \midrule
-intervals per band ($[j\,2^{-12}, (j+1)\,2^{-12}]$) & 3{,}232 & 3{,}232\\
-lemmas (two bands) & 6{,}464 & 6{,}464\\
-depth bound $D_{\max}$ & 20 & 10\\
-smallest width still split, $w_{\min}$ & $2^{-26}$ rad & $2^{-26}$ rad\\
-search nodes (C++ implementation, each band) & 162{,}467 & 80{,}681\\
-wall time in Isabelle2026, 10 threads & 10~h~15~min & 5~h~17~min\\
-generated piece theories & 26{,}500 lines & 26{,}400 lines\\
+A1 & a run is a path in a tree & \cref{lem:rows}\\
+A2 & enclosures on an interval of foci & \cref{lem:taylor}\\
+A3 & one node of the tree & \cref{prop:node}\\
+A4 & the search & \cref{prop:sound}\\
+A5 & the computation on $[0, \pi/4]$ & \cref{sec:computation}\\
+A6 & symmetry, every real focus & \cref{prop:sym}\\
+\midrule
+B1 & the grid points & \cref{lem:walk}\\
+B2 & between two grid points & \cref{lem:chord,lem:curv}\\
+B3 & every real direction & \cref{thm:guarantee}\\
+\midrule
+C & from the run to the program & Part C\\
 \bottomrule
 \end{tabular}
-\caption{The computations behind \cref{thm:dc,thm:oct}.  The method, the enclosures, the checker,
-its soundness and the symmetry argument take about 3{,}100 lines of theory text; the octagon reuses
-them and adds a 300-line copy of the symmetry theory.}
-\label{tab:computation}
+\caption{The steps of the proof of \cref{thm:main}.  Part A uses the interval checker; Parts B and C
+need no computation and depend on no oracle.}
+\label{tab:steps}
 \end{table}
 
-\paragraph{The octagon.}  The proof of \cref{thm:oct} is the same, with the octagon's positions and
-the depth bound 10.  The octagon is invariant under the same rotation and reflection as the double
-cross, and since its elements are listed in the same order the symmetry argument carries over
-unchanged; it is a copy of the one for the double cross with the positions replaced
-(\thy{Octagon\_Symmetry.thy}).  The C++ implementation explores 80{,}681 nodes for the octagon,
-about half as many as for the double cross.
+\subsection*{Part A.  Termination}
 
-\section{Proof of \texorpdfstring{\cref{thm:circ}}{Theorem 3}}\label{sec:proof-circ}
+Fix the array, its margin $\delta$ and its bound $D$.
 
-Let $Q = Q_\Delta$ and write $\|F_w\|_Q = \max_{q \in Q} |F_w(\varphi_q)|$.  The proof bounds the pattern
-inside the band by the pattern outside it, for every weight vector at once.
+\emph{Step A1.  A run is a path in a tree.}  By \cref{lem:rows}, after any fixed sequence $\sigma$ of
+corrections the pattern at every grid direction is a fixed linear function of the initial weights,
+with rows $R^\sigma$ that do not depend on the focus.  The initial weights are
+$\ab_j(t) = e^{-\mathrm{i}\psi_j(t)}$ with $\psi_j(t) = k(x_j \cos t + y_j \sin t)$, so the sample at
+$\varphi_m$, as a function of the focus, is
+\begin{equation}\label{eq:S}
+P^\sigma_m(t) = S(R^\sigma_m; t), \qquad S(r; t) = \Bigl|\sum_j r_j\, e^{-\mathrm{i}\psi_j(t)}\Bigr|^2 .
+\end{equation}
+So the state of a run after $n$ corrections is determined by its focus $t$ and by the sequence
+$\sigma$ of corrections it has made.  All runs with focus in an interval $T$ are paths in one tree.
+Its nodes are correction sequences, and the children of $\sigma$ are $(\sigma, s)$ for the indices $s$
+that a run in the state $\sigma$ could correct next.
 
-\emph{Step 1: certificates.}  Suppose that for a grid direction $\psi \notin Q$ there are coefficients
-$\mu_q \in \C$, $q \in Q$, with $\sum_q |\mu_q| \le \Lambda$ and
-$\bigl\|a(\varphi_\psi) - \sum_q \mu_q\, a(\varphi_q)\bigr\|_2 \le e$.  Then, for every $w$,
-\[ |F_w(\varphi_\psi)| = \Bigl|\sum_q \mu_q F_w(\varphi_q) + \bigl(a(\varphi_\psi) - \textstyle\sum_q \mu_q a(\varphi_q)\bigr)^{\!\top} w\Bigr|
-\le \Lambda\, \|F_w\|_Q + e\,\|w\|_2 \]
-by the triangle and Cauchy--Schwarz inequalities.
+\emph{Step A2.  Enclosures on an interval of foci.}  The functions $P^\sigma_m$ have bounded second
+derivatives.
 
-\emph{Step 2: the sidelobes control the weights.}  Write $w$ in real form as a vector in $\R^{64}$; then
-$\sum_{q \in Q} |F_w(\varphi_q)|^2 = w^\top G w$ for an explicit real Gram matrix $G$.  If
-$G = L L^\top + s^2 I + E$ for some matrix $L$, a number $s$, and a remainder $E$ whose row and column
-sums of absolute values are at most $\delta$, then $w^\top G w \ge (s^2 - \delta)\|w\|^2$, so
-$\|w\|_2^2 \le |Q|\, \|F_w\|_Q^2 / (s^2 - \delta)$.  The matrix $L$ comes from a Cholesky
-factorization computed outside Isabelle; Isabelle only checks the bound on $E$.
-
-\emph{Step 3.}  Combining the two steps, $|F_w(\varphi_\psi)| \le K\, \|F_w\|_Q$ for every $\psi \notin Q$,
-with $K = \Lambda + e\sqrt{|Q|/(s^2 - \delta)}$; for $\psi \in Q$ the same holds trivially as long as
-$K \ge 1$.  Hence $\max_m |F_w(\varphi_m)| \le K\, \|F_w\|_Q$.  The certificates, one for each grid
-direction inside the band, were computed by linear programming and checked in Isabelle by evaluation.
-They give $0.1614\,K \le 1$ for $\Delta = 20^\circ$ and $0.1286\,K \le 1$ for $\Delta = 30^\circ$
-($K \approx 6.1958$ and $K \approx 7.7760$), which is \cref{thm:circ}.\qed
-
-\lstinputlisting[caption={Certificates and the general floor theorem (\thy{Circular\_Floor.thy}).}]{listings/circ_cert.thy}
-\lstinputlisting{listings/circ_floor_thm.thy}
-
-The theorem is a statement about all weights, not only about those the method reaches; it is a
-static obstruction.  For a $45^\circ$ band the corresponding linear program gives a floor of about
-$-20.6$~dB, below the threshold, so this argument says nothing for that band.
-
-\section{A test that guarantees the sidelobe level}\label{sec:changed}
-
-\Cref{sec:unseen} showed that the implemented test can stop with a sidelobe above $-20$~dB, in two
-ways: at a flat top, and between grid points.  We change the test in two places and prove that the
-change closes both gaps.  Whenever the changed method stops, the true pattern is at or below
-$-20$~dB at every real direction outside the main lobe.  We then prove that the changed method stops
-on both nine-element arrays.  Everything in this section is in two new Isabelle sessions,
-\thy{Sidelobe\_Guarantee} and \thy{Guarantee\_Checker}; the definitions and theorems of the previous
-sections are unchanged.
-
-\subsection{The changed test}
-
-\begin{definition}[the changed test]\label{def:changed}
-Fix a margin $\delta > 0$.
-\begin{itemize}
-\item A grid index $m$ is a \emph{peak} if $P_w(m) \ge P_w(m-1)$, $P_w(m) \ge P_w(m+1)$, and
-$P_w(m) > P_w(m-1)$ or $P_w(m) > P_w(m+1)$.
-\item The main lobe $m_0(w)$ is the peak nearest the focus, chosen by the tie rule $\tau_m$.
-\item The eligible set is the set of peaks $m \notin \{m_0 - 1, m_0, m_0 + 1\}$ outside the band with
-$P_w(m) > \max_q P_w(q)/100 - \delta$.
-\end{itemize}
-The loop, the corrections and the selection are those of \cref{alg:method}.
-\end{definition}
-
-Every strict peak is a peak, and a flat top of two samples has two peaks, its two ends.  This is why
-the neighbours of the main lobe are excluded with it: when the top of the main lobe is flat over two
-samples, both are peaks, and the second one must not be corrected.  For the double cross we take
-$\delta = 23/1024$ and for the octagon $\delta = 9/512$, in units in which $|F_w|^2 \le N^2 = 81$; for the
-double cross, in our simulations, this lowers the threshold at the stop by about $0.2$ to $0.35$~dB.  \Cref{lst:gmethod} gives
-the formal definitions; \thy{grun} is the run of the changed method.
-
-\lstinputlisting[caption={The changed test (\thy{G\_Method.thy}).}, label=lst:gmethod]{listings/g_method.thy}
-
-\subsection{Every stretch above the threshold has a peak}
-
-\begin{lemma}\label{lem:walk}
-Let $c'$ be a threshold, and suppose that the changed test, with threshold $c'$ and no band, finds
-nothing eligible.  Then every grid index $m$ with $P_w(m) > c'$ is joined to $m_0$ by a chain of
-neighbouring indices on all of which $P_w > c'$.
+\begin{lemma}[second-order bound]\label{lem:taylor}
+For $r \in \C^N$ let $\gamma_j = k\,\|p_j\|$, $B_0 = \sum_j |r_j|$, $B_1 = \sum_j |r_j|\gamma_j$,
+$B_2 = \sum_j |r_j|(\gamma_j + \gamma_j^2)$ and $H(r) = 2(B_1^2 + B_0 B_2)$.  Then for all $t, u \in \R$,
+\[ |S(r;t) - S(r;u)| \le |S'(r;u)|\,|t - u| + \tfrac{H(r)}{2}(t - u)^2 . \]
 \end{lemma}
 
 \begin{proof}
-Let $C$ be the set of indices reachable from $m$ through neighbours above $c'$, let
-$\mu = \max_C P_w$, and let $Z$ be the set of $q \in C$ with $P_w(q) = \mu$.  If $Z$ is closed under
-$q \mapsto q + 1$, then $Z$ is the whole circle and $m_0 \in C$.  Otherwise take $q \in Z$ with
-$q + 1 \notin Z$.  Then $P_w(q+1) < \mu$: either $q + 1 \in C$ with a smaller value, or $q + 1$ is
-outside $C$, hence at most $c' < \mu$.  In the same way $P_w(q-1) \le \mu$.  So $q$ is a peak above
-the threshold, and since nothing is eligible, $q \in \{m_0 - 1, m_0, m_0 + 1\}$.  If $q = m_0 \pm 1$,
-then $q$ and $m_0$ are neighbouring peaks, so each is at least as high as the other,
-$P_w(m_0) = P_w(q) > c'$, and $m_0 \in C$.
+Write $G(t) = \sum_j r_j e^{-\mathrm{i}\psi_j(t)}$, so that $S = |G|^2$ and
+$S'' = 2|G'|^2 + 2\,\mathrm{Re}(\bar G G'')$.  Since $|\psi_j'| \le \gamma_j$ and
+$|\psi_j''| \le \gamma_j$, we have $|G| \le B_0$, $|G'| \le B_1$ and $|G''| \le B_2$, hence
+$|S''| \le H(r)$.  Taylor's theorem with the Lagrange remainder gives the bound.
 \end{proof}
 
-For strict peaks the lemma is false, and the counterexamples are exactly the flat tops of
-\cref{sec:unseen}: a stretch whose largest value sits on two adjacent samples can contain no strict
-peak.  In Isabelle the band is allowed (\cref{lst:gwalk}): the chain then ends at $m_0$ or at a peak
-inside the band (the set \thy{X}).
+This is the first passage from points to regions.  With $u$ the midpoint of an interval $T$ of
+focus angles, the lemma gives, for every $t \in T$,
+\[ S(r; u) - |S'(r;u)|\,\varepsilon - \tfrac{H(r)}{2}\varepsilon^2 \;\le\; S(r; t) \;\le\;
+   S(r; u) + |S'(r;u)|\,\varepsilon + \tfrac{H(r)}{2}\varepsilon^2, \qquad \varepsilon = |T|/2, \]
+so two numbers computed at the single focus $u$ bound the sample on all of $T$.  Evaluating $S$ and
+$S'$ at $u$ with interval arithmetic, and carrying the rows along the tree as interval enclosures,
+the checker obtains for each grid index $m$ an interval that contains $P^\sigma_m(t)$ for every
+$t \in T$, and intervals that contain the neighbour differences $P^\sigma_m(t) - P^\sigma_{m\pm1}(t)$
+(\cref{sec:enclosures}).  Halving $T$ shrinks the width of these intervals, which is why the search
+can split intervals until the decisions it needs become certain.
 
-\lstinputlisting[caption={\Cref{lem:walk} (\thy{G\_Discrete.thy}).  \thy{above} is the set of indices above
-\thy{th}, \thy{step} the relation between neighbours in it.}, label=lst:gwalk]{listings/g_walk.thy}
+\emph{Step A3.  One node.}  From these intervals the checker decides, at a node $(T, \sigma)$, either
+that the node is \emph{terminal} or which indices are \emph{candidates} for the next correction
+(\cref{sec:classify}).  The decision is valid for every focus in $T$ at once.
 
-\subsection{Between two samples}
+\begin{proposition}[one node]\label{prop:node}
+Let $(T, \sigma)$ be a node and let $t \in T$ be the focus of a run whose state is $\sigma$, so that
+its weights are $w = C_\sigma(\ab(t))$.
+\begin{enumerate}
+\item If the node is terminal, then $\El(w) = \emptyset$.
+\item If $\El(w) \neq \emptyset$, then for every tie rule the selected sidelobe $s(w)$ is a candidate
+of the node.
+\end{enumerate}
+\end{proposition}
+
+The proof is in \cref{sec:classify}.  In short, the checker bounds the threshold $c - \delta$ from
+below and the samples of all indices that could be eligible from above.  If every such upper bound
+is at most the lower bound of the threshold, nothing is eligible.  Otherwise every index that could
+be eligible and could reach the threshold is a candidate.
+
+\emph{Step A4.  The search.}  The search starts at a root $(T, ())$.  At a node it succeeds if the
+node is terminal.  Otherwise it either splits $T$ at its midpoint and searches both halves, or, if
+the depth $D$ has not been reached, searches the child $(T, (\sigma, s))$ for every candidate $s$; it
+fails if a non-terminal node with candidates is reached at depth $D$ and $T$ is too small to split
+(\cref{sec:search}).
+
+\begin{proposition}[soundness of the search]\label{prop:sound}
+If the search succeeds on $T = [\mathrm{lo}, \mathrm{hi}]$, then for every $t \in T$ and all tie rules
+the run stops within $D$ corrections.
+\end{proposition}
+
+\begin{proof}
+We prove, by induction on the search, that success at a node $(T, \sigma)$ implies that every run
+whose focus lies in $T$ and whose first corrections are $\sigma$ stops within $D$ corrections.  Each
+such run follows one path of the tree.  At a terminal node it has stopped, by
+\cref{prop:node}(1).  At a split its focus lies in one of the two halves, and the search succeeded
+on both.  At a branching node the run either has stopped, or its next correction is a candidate
+$s$ by \cref{prop:node}(2), and the search succeeded on the child $(T, (\sigma, s))$, which covers the
+rest of the run.  Exact ties need no special treatment, because the candidates include every index
+that any tie rule could select.  The root has $\sigma = ()$, which every run starts with.
+\end{proof}
+
+\emph{Step A5.  The computation.}  The 3{,}232 intervals $[j\,2^{-12}, (j+1)\,2^{-12}]$,
+$j < 3232$, cover $[0, \pi/4]$, because $3232 \cdot 2^{-12} \approx 0.7891 > \pi/4 \approx 0.7854$.  On
+each of them the search succeeds, with the depth bound $D$ and with intervals split down to width
+$2^{-26}$.  Each success is a lemma that Isabelle proves by evaluating the checker
+(\cref{sec:computation}).  By \cref{prop:sound}, every run with focus $t \in [0, \pi/4]$ stops within
+$D$ corrections, for every tie rule.
+
+\emph{Step A6.  Every real focus.}  Both arrays are invariant under the rotation by $\pi/2$ and under
+the reflection in the line $y = x$, and both maps permute the elements.
+
+\begin{proposition}[symmetry]\label{prop:sym}
+If, for all tie rules, every run with focus in $[0, \pi/4]$ stops within $D$ corrections, then, for
+all tie rules, every run stops within $D$ corrections, whatever its focus $t \in \R$.
+\end{proposition}
+
+\begin{proof}
+On the grid, the rotation is $m \mapsto m + 250$ and the reflection is $m \mapsto 250 - m$ (indices
+mod 1000).  Both maps preserve neighbourhoods (the reflection exchanges $m - 1$ and $m + 1$), and they
+carry distances from the focus $t$ to distances from $t + \pi/2$ and from $\pi/2 - t$.  The peak rule
+of \cref{def:test} is symmetric in the two neighbours of an index, and the set
+$\{m_0 - 1, m_0, m_0 + 1\}$ is mapped onto the same set for the image of $m_0$.  So the maps carry the
+run with focus $t$ and tie rules $(\tau_m, \tau_s)$ to the run with the transformed focus and the
+transported tie rules, with the same number of corrections.  Every real angle is carried into
+$[0, \pi/4]$ by these maps and the $2\pi$-periodicity of the steering vector, and the hypothesis holds
+for the transported tie rules because it holds for all tie rules.
+\end{proof}
+
+Steps A5 and A6 together prove \eqref{eq:T}.  This is the only place where the statement for all tie rules
+is needed for the argument itself, since the symmetry changes the tie rule.
+
+\subsection*{Part B.  Correctness at the stop}
+
+Let $w$ be the weights at the stop, and write $m_0 = m_0(w)$ and $c = c(w)$, so that $c - \delta$ is
+the threshold.  Since the run has stopped, $\El(w) = \emptyset$, so
+\begin{equation}\label{eq:stop}
+P_w(m) \le c - \delta \quad\text{for every peak } m \notin \{m_0 - 1, m_0, m_0 + 1\}.
+\end{equation}
+This is (b).
+
+\emph{Step B1.  The grid points.}  \Cref{eq:stop} only speaks about peaks.  The next lemma turns it
+into a statement about every sample.
+
+\begin{lemma}[every sample above the threshold is joined to the main peak]\label{lem:walk}
+Suppose that $\El(w) = \emptyset$.  Then every grid index $m$ with $P_w(m) > c - \delta$ is joined to
+$m_0$ by a chain of neighbouring grid indices on all of which $P_w > c - \delta$.
+\end{lemma}
+
+\begin{proof}
+Let $C$ be the set of indices reachable from $m$ through neighbours with samples above $c - \delta$,
+let $\mu = \max_C P_w$, and let $Z$ be the set of $q \in C$ with $P_w(q) = \mu$.  If $Z$ is closed under
+$q \mapsto q + 1$, then $Z$ is the whole circle and $m_0 \in C$.  Otherwise take $q \in Z$ with
+$q + 1 \notin Z$.  Then $P_w(q+1) < \mu$, because either $q + 1 \in C$ with a smaller value, or $q + 1$
+is outside $C$, hence at most $c - \delta < \mu$.  In the same way $P_w(q-1) \le \mu$.  So $q$ is a
+peak with $P_w(q) > c - \delta$, and by \eqref{eq:stop}, $q \in \{m_0 - 1, m_0, m_0 + 1\}$.  If
+$q = m_0$ we are done.  If $q = m_0 \pm 1$, then $q$ and $m_0$ are neighbouring peaks, so each is at
+least as high as the other, $P_w(m_0) = P_w(q) > c - \delta$, and $m_0 \in C$.
+\end{proof}
+
+So at the grid points the picture is simple.  A sample is either joined to the main peak through
+samples above the threshold, or it is at most $c - \delta$, which is below the $-20$~dB level $c$ by
+the margin $\delta$.  The lemma needs flat tops to count as peaks.  If only strict local maxima were
+peaks, it would fail for a stretch whose largest value sits on two equal neighbouring samples.
+
+\emph{Step B2.  Between two grid points.}  The samples say nothing directly about the pattern between
+them.  Two facts about smooth functions fill the gap.
 
 \begin{lemma}[chord bound]\label{lem:chord}
-Let $f \colon \R \to \R$ be twice differentiable with $|f''| \le K$.  Then for $a \le x \le b$,
+Let $f$ be a twice differentiable real function of a real variable with $|f''| \le K$.  Then for
+$a \le x \le b$,
 \[ \min(f(a), f(b)) - K(b-a)^2/8 \;\le\; f(x) \;\le\; \max(f(a), f(b)) + K(b-a)^2/8 . \]
 \end{lemma}
 
 \begin{proof}
 Let $\ell$ be the chord of $f$ on $[a, b]$ and $r(t) = f(t) - \ell(t) - \frac K2 (t-a)(b-t)$.  Then
 $r'' = f'' + K \ge 0$, so $r$ is convex, and $r(a) = r(b) = 0$, so $r \le 0$ on $[a, b]$.  The chord lies
-between $f(a)$ and $f(b)$, and $(x-a)(b-x) \le (b-a)^2/4$.  The lower bound follows for $-f$.
+between $f(a)$ and $f(b)$, and $(x-a)(b-x) \le (b-a)^2/4$.  This gives the upper bound, and the lower
+bound follows by applying it to $-f$.
 \end{proof}
 
-\lstinputlisting[caption={\Cref{lem:chord} (\thy{G\_Chord.thy}); \thy{chord\_min} is the lower bound.}]{listings/g_chord.thy}
-
 \begin{lemma}[curvature of the pattern]\label{lem:curv}
-For all weights $w$ and every real $\varphi$, $|\frac{d^2}{d\varphi^2}|F_w(\varphi)|^2| \le H(w)$, with
-$H(w) = 2(D^2 + BE)$, $B = \sum_j |w_j|$, $D = \sum_j |w_j|\, k r_j$, $E = \sum_j |w_j|(k r_j + k^2 r_j^2)$
-and $r_j = |p_j|$.  If $\|w\|^2 \le N$ and $k r_j \le G$ for all $j$, then $H(w) \le 2N^2(G + 2G^2)$.
+For all weights $w$ and every real $\varphi$, $\bigl|\frac{d^2}{d\varphi^2}|F_w(\varphi)|^2\bigr| \le H(w)$, with
+$H$ as in \cref{lem:taylor}.  If $\|w\|^2 \le N$ and $k\|p_j\| \le G$ for all $j$, then
+$H(w) \le 2N^2(G + 2G^2)$.
 \end{lemma}
 
 \begin{proof}
-The conjugate pattern $\overline{F_w(\varphi)} = \sum_j \bar w_j\, e^{-\mathrm{i} k (x_j \cos\varphi + y_j \sin\varphi)}$
-has the form of the pattern as a function of the focus in \cref{sec:enclosures}, with the excitation
-$\bar w$; so the bound is the one of \cref{lem:taylor}.  For the second claim, $B \le \sqrt N\, \|w\| \le N$
-by the Cauchy--Schwarz inequality, $D \le BG$ and $E \le B(G + G^2)$.
+The conjugate pattern
+$\overline{F_w(\varphi)} = \sum_j \bar w_j\, e^{-\mathrm{i} k (x_j \cos\varphi + y_j \sin\varphi)}$ has the
+form of $S$ in \eqref{eq:S}, as a function of $\varphi$ instead of $t$ and with $\bar w$ in place of
+$r$, and $|F_w|^2 = |\overline{F_w}|^2$.  So the bound is the one in the proof of \cref{lem:taylor}.
+For the second claim, $B_0 \le \sqrt N\, \|w\| \le N$ by the Cauchy--Schwarz inequality,
+$B_1 \le B_0 G$ and $B_2 \le B_0(G + G^2)$.
 \end{proof}
 
-Along a run $\|w\|^2 \le N$: the initial weights have $\|\ab(t)\|^2 = N$, and corrections never increase
-the norm (\cref{rem:projection}; \thy{nrm\_corr}).  So a fixed margin covers every step of every run:
-with $h = 2\pi/M$ it suffices that $\delta \ge 2N^2(G + 2G^2)\, h^2/8$.  For the double cross $G = 7/2$
-gives $0.02239 \le 23/1024$, and for the octagon $G = 3.067$ gives $0.01749 \le 9/512$.
+Along a run $\|w\|^2 \le N$, because the initial weights have $\|\ab(t)\|^2 = N$ and corrections never
+increase the norm (\cref{rem:projection}).  For the double cross $k\|p_j\| \le G = 7/2$ and for the
+octagon $G = 3.067$, and with $h = 2\pi/M$,
+\begin{equation}\label{eq:margin}
+2N^2(G + 2G^2)\, h^2/8 \;\le\; \delta \qquad (0.02239 \le 23/1024 \text{ and } 0.01749 \le 9/512).
+\end{equation}
+So \cref{lem:chord}, applied to $f(\varphi) = |F_w(\varphi)|^2$ with $K = H(w)$ on any interval
+$[a, b]$ of length at most $h$, gives
+\begin{equation}\label{eq:cell}
+\min(f(a), f(b)) - \delta \;\le\; f(x) \;\le\; \max(f(a), f(b)) + \delta \qquad (a \le x \le b,\ b - a \le h).
+\end{equation}
+In words, between two neighbouring samples the true pattern rises at most $\delta$ above the higher
+sample and falls at most $\delta$ below the lower one.  This holds for the weights at every step of
+every run, and in particular at the stop.  This is the second passage from points to regions.  Here
+the points are the grid directions, which the method sees, and the region is every real direction
+between them, which it does not see.  Unlike step A2, nothing is computed here; the bound $H(w)$ is
+an explicit expression in the positions and the norm of the weights, and the margin $\delta$ is
+chosen once, by \eqref{eq:margin}, to cover it.
 
-\lstinputlisting[caption={The true pattern \thy{pw} at every real direction, \cref{lem:chord} for it, the
-projection, and the bound of \cref{lem:curv} (\thy{G\_Pattern.thy}).}]{listings/g_pw.thy}
-\lstinputlisting{listings/g_cell.thy}
-\lstinputlisting{listings/g_nrm.thy}
-\lstinputlisting{listings/g_hc.thy}
+\emph{Step B3.  Every real direction.}  The two steps combine into the following theorem, which is
+stated for any array and any weights.
 
-\subsection{The guarantee}
-
-\begin{theorem}[the changed test guarantees the level]\label{thm:guarantee}
-Suppose that the changed test with no band finds nothing eligible for the weights $w$, and that
-$\delta \ge H(w)\, h^2/8$.  Let $c = \max_q P_w(q)/100$.  Then every real direction $\varphi$ with
-$|F_w(\varphi)|^2 > c$ is joined to the main peak $\varphi_{m_0}$ (modulo $2\pi$) by an arc on which
-$|F_w|^2 > c - 2\delta$.
+\begin{theorem}[the stop guarantees the level]\label{thm:guarantee}
+Suppose that $\El(w) = \emptyset$ and that $\delta \ge H(w)\, h^2/8$.  Then every real direction
+$\varphi$ with $|F_w(\varphi)|^2 > c(w)$ lies in the main lobe of $w$.
 \end{theorem}
-
-In words: measure the main lobe down to the level $c - 2\delta$, that is, take the arc around the main
-peak on which the true pattern stays above $c - 2\delta$.  Outside that arc the true pattern is at or
-below $c$, which is $-20$~dB relative to the largest sample, and so also relative to the true maximum.
-Nothing is assumed about where the directions lie relative to the grid.
 
 \begin{proof}
-Let $c' = c - \delta$, the threshold of the test.  The direction $\varphi$ lies in a grid cell
-$[\varphi_m, \varphi_m + h]$ (after a shift by a multiple of $2\pi$).  By the upper bound of
-\cref{lem:chord}, $|F_w(\varphi)|^2 \le \max(P_w(m), P_w(m+1)) + \delta$, so one end of the cell is
-above $c'$.  From that end, \cref{lem:walk} gives a chain of neighbouring samples above $c'$ that ends
-at $m_0$.  On each cell of the chain both ends are above $c'$, so by the lower bound of
-\cref{lem:chord} the true pattern is above $c' - \delta = c - 2\delta$ on the whole cell; the same holds
-on the part of the first cell between $\varphi$ and its end.  These cells form an arc from $\varphi$ to
-$\varphi_{m_0}$.
+Write $c = c(w)$ and take a real $\varphi$ with $|F_w(\varphi)|^2 > c$.  After a shift by a multiple of $2\pi$ it lies in a
+grid cell $[\varphi_m, \varphi_{m+1}]$.  By the upper bound in \eqref{eq:cell},
+$\max(P_w(m), P_w(m+1)) \ge |F_w(\varphi)|^2 - \delta > c - \delta$, so one end of the cell, call it
+$\varphi_q$, has a sample above the threshold.  By \cref{lem:walk}, $q$ is joined to $m_0$ by a chain
+of neighbouring grid indices with samples above $c - \delta$.  On each cell of the chain both ends
+are above $c - \delta$, so by the lower bound in \eqref{eq:cell} the true pattern is above
+$c - 2\delta$ on the whole cell.  On the interval between $\varphi$ and $\varphi_q$, which has length at
+most $h$, both ends are above $c - \delta$ as well, since $|F_w(\varphi)|^2 > c$, so the true pattern
+is above $c - 2\delta$ there too.  These pieces form an arc from $\varphi$ to the main peak on which
+$|F_w|^2 > c - 2\delta$.
 \end{proof}
 
-The slack $2\delta$ only concerns where the main lobe ends; outside the main lobe the bound $c$ has no
-slack.  The slack cannot be removed by any test that looks only at samples: whether a valley between
-two samples dips below $c$ cannot be decided from the samples.  It shrinks like $h^2$, that is, like
-$1/M^2$.  The Isabelle theorem (\cref{lst:gguar}) also allows the band; the arc then ends at the main
-peak or at a grid direction inside the band.  \Cref{lst:grun} combines it with the norm bound for runs
-of the changed method.
+\emph{Proof of (b), (c) and (d) at the stop.}  Let the run stop at $w = w_n$, so that
+$\El(w) = \emptyset$.  Then (b) is \eqref{eq:stop}.  Along the run $\|w\|^2 \le N$, which is (d), so
+$H(w)\,h^2/8 \le 2N^2(G + 2G^2)\,h^2/8 \le \delta$ by \cref{lem:curv} and \eqref{eq:margin}, and
+\cref{thm:guarantee} shows that every direction above $c$ lies in the main lobe, which is (c).\qed
 
-\lstinputlisting[caption={\Cref{thm:guarantee} (\thy{G\_Guarantee.thy}).  \thy{lift q y} says that $y$ is
-$\varphi_q$ plus a multiple of $2\pi$; \thy{hM} is $h$.}, label=lst:gguar]{listings/g_guarantee.thy}
-\lstinputlisting{listings/g_no_band.thy}
-\lstinputlisting[caption={The guarantee at the stop of a run of the changed method.}, label=lst:grun]{listings/g_run.thy}
+Read the other way, the proof says what happens outside the main lobe, and it says it separately for
+the two kinds of directions.  A grid direction $\varphi_m$ outside the main lobe has
+$P_w(m) \le c - \delta$, because a sample above $c - \delta$ is joined to the main peak (step B1) and the
+chain carries the main lobe to it (step B2).  Any real direction $\varphi$ outside the main lobe, on
+the grid or between two grid points, has $|F_w(\varphi)|^2 \le c$, because a direction above $c$ lies
+in a cell with a sample above $c - \delta$ (step B2) and is therefore in the main lobe (step B3).
+\Cref{fig:cell} shows the typical case of a sidelobe whose top lies between two samples.
 
-\subsection{The changed method stops}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/cell_argument.pdf}
+\caption{Steps B1 to B3 on one stretch of a stopped pattern (schematic, not to scale, with the margin
+$\delta$ exaggerated).  The dots are the samples at the grid points and the curve is the true
+pattern.  The sample at $\varphi_2$ is above the threshold $c - \delta$, so by step B1 it is joined
+to the main peak through samples above $c - \delta$, and by step B2 the curve between them stays
+above $c - 2\delta$.  The shaded part is the main lobe.  The sidelobe on the right has its two
+highest samples, at $\varphi_5$ and $\varphi_6$, at or below $c - \delta$.  Between them the curve
+rises at most $\delta$ above the higher sample (step B2), so its top stays at or below $c$, that is,
+at or below $-20$~dB, although the top lies between two grid points.}
+\label{fig:cell}
+\end{figure}
 
-\begin{theorem}[the changed method stops]\label{thm:gstops}
-With no band, for every real focus angle and every tie rule, the changed method stops within 26
-corrections on the double cross ($\delta = 23/1024$) and within 14 corrections on the octagon
-($\delta = 9/512$).  At the stop the conclusion of \cref{thm:guarantee} holds.
-\end{theorem}
+\subsection*{Part C.  From the run to the program}
 
-The proof is that of \cref{thm:dc} with three changes to the classification of \cref{sec:classify}.  An
-index is a possible peak if both neighbour differences can be $\ge 0$ (instead of $> 0$); a certainly
-eligible peak must not be a neighbour of a possible main lobe; and the lower bound of the threshold is
-lowered by $\delta$, which is exact because floats subtract exactly.  The soundness theorem has the same
-form as \cref{prop:sound} (\cref{lst:gcheck}).  The symmetry argument of \cref{sec:symmetry} carries over
-with the same hypotheses: the changed peak rule is symmetric in the two neighbours, and the excluded set
-$\{m_0 - 1, m_0, m_0 + 1\}$ is mapped onto itself.  The computation again checks the 3{,}232 intervals of
-width $2^{-12}$ that cover $[0, \pi/4]$.  In a simulation with the first-index tie rule the changed method
-used at most 19 corrections on the double cross and 8 on the octagon, and the true pattern outside the
-main lobe was at most $-20.20$ and $-20.17$~dB.  \Cref{tab:gcomputation} gives the size of the
-computation.
+Parts A and B are statements about the run, the sequence $w_0, w_1, \dots$ defined after
+\cref{alg:method}.  \Cref{thm:main} is a statement about the program.  The two are joined by an
+invariant of the main loop of \cref{alg:method},
+\[ w = w_n \quad\text{and}\quad n \le D , \]
+together with the facts that the variables of the scan hold the samples, the main peak and the
+eligible set of $w$.  The invariant holds on entry, because $w = \ab(t) = w_0$ and $n = 0$.  An
+iteration starts with $\El(w_n) \neq \emptyset$, corrects at $s(w_n)$ and counts, so it ends with
+$w = w_{n+1}$, by the definition of the run.  The variant $D - n$ decreases in every iteration,
+because $n < D$ at its start.  Indeed, by \eqref{eq:T} the run stops at some $n_0 \le D$, and a stopped run stays
+where it is, so if $n \ge n_0$ then $w_n = w_{n_0}$ and $\El(w_n)$ would be empty.  Hence
+$n < n_0 \le D$.  When the loop exits, $\El(w) = \emptyset$ with $w = w_n$ and $n \le D$, which is
+(a), and Part B gives (b), (c) and (d).
+
+In Isabelle the scan is five loops over the grid, each with an invariant that states what it has
+computed so far, and \thy{vcg} reduces the triple to verification conditions that the simplifier and
+\thy{auto} discharge with lemmas that describe the scans, as for the numerical methods
+of~\cite{BryantHF26}.  Part C holds for every
+array, but only conditionally.  Its Isabelle form \thy{gperturb\_correct} assumes the termination
+statement \eqref{eq:T}, which Part A proves only for the double cross and the octagon, and the margin
+condition \eqref{eq:margin}.  It depends on no oracle.
+
+\section{The interval checker}\label{sec:partA}
+
+This section gives the details of steps A2 to A6, the parts of the termination proof that concern the
+interval checker.
+
+\subsection{Enclosures on an interval of focus angles}\label{sec:enclosures}
+
+On an interval $T = [u - \varepsilon, u + \varepsilon]$ the checker bounds $S(r; \cdot)$ by
+\cref{lem:taylor} at the midpoint $u$.  A second bound of the same kind, with constant $H(r) + H(r')$,
+controls the difference $S(r;t) - S(r';t)$ of two samples directly.  This is sharper than subtracting
+two separate enclosures, and it is what decides the peak tests $P_m \ge P_{m \pm 1}$.
+
+The checker evaluates $S(r;u)$ and $S'(r;u)$ with interval arithmetic on binary floating-point
+numbers with outward rounding and 53-bit precision; cosines and sines are enclosed by the verified
+approximations of Isabelle's approximation library~\cite{Holzl2009}.  The rows themselves are
+carried along the tree as interval enclosures, and every correction updates them by the recursion of
+\cref{lem:rows}, evaluated in interval arithmetic.  \Cref{lem:taylor} then gives, for every $t \in T$,
+an interval containing $P_m(t)$, and one containing $P_m(t) - P_{m\pm1}(t)$.
+
+\subsection{Classifying the grid directions at a node}\label{sec:classify}
+
+At a node $(T, \sigma)$ the checker uses these enclosures to classify every grid index $m$, in a way
+that is valid for every focus $t \in T$ simultaneously.
+\begin{itemize}
+\item $m$ is \emph{possibly a peak} if both neighbour differences may be $\ge 0$, and
+\emph{certainly a strict peak} if both are certainly $> 0$.  Every peak is a possible peak.
+\item $m$ is \emph{possibly the main peak} if it is a possible peak that may be at least as
+near to the focus as every certain strict peak, from bounds on $\dist(\varphi_m, t)$ over $T$.  The
+distance is 1-Lipschitz in $t$.
+\item $m$ is \emph{excluded} if it lies in a run of one or two adjacent possible peaks that
+is nearer to every focus in $T$ than every other possible peak.
+\item The lower bounds give $\mathrm{GL} = \max_m \underline{P_m} \le \max_q P(q)$ and
+$\mathrm{TH} = \mathrm{GL}/100$, rounded downward, so $\mathrm{TH} - \delta$ is a lower bound for the
+threshold.  The float $\delta$ is subtracted exactly.  The upper bounds give $\mathrm{US}$, the
+largest upper bound $\overline{P_m}$ over the indices that could be eligible, that is, the possible
+peaks that are not excluded.
+\end{itemize}
+The node is \emph{terminal} if $\mathrm{US} \le \mathrm{TH} - \delta$.  Otherwise the
+\emph{candidates} are the indices that could be eligible and whose upper bound reaches
+$\mathrm{TH} - \delta$, except those whose upper bound is below $\mathrm{LL}$.  Here $\mathrm{LL}$ is
+the largest lower bound of an index that is certainly a strict peak and is neither a possible main
+peak nor a neighbour of one.
+
+\begin{proof}[Proof of \cref{prop:node}]
+Let $w$ be the weights of a run with focus $t \in T$ in the state $\sigma$.  By the enclosures, every
+peak of $w$ is a possible peak, every certain strict peak is a strict peak, and
+$\mathrm{TH} - \delta \le c(w) - \delta$.  An excluded index $m$ is never eligible.  Its run of one or two
+adjacent possible peaks is nearer to $t$ than every other possible peak, so if the run contains a
+peak, then the main peak $m_0(w)$, a nearest peak, lies in the run, and every index of the run is
+$m_0(w)$ or a neighbour of it; if the run contains no peak, nothing in it is eligible either.  So every
+eligible index is a possible peak that is not excluded, and its sample is at most $\mathrm{US}$.  If
+the node is terminal, an eligible index $m$ would have
+$c(w) - \delta < P_w(m) \le \mathrm{US} \le \mathrm{TH} - \delta \le c(w) - \delta$, which is impossible.
+This is (1).  For (2), the selected sidelobe $s$ is eligible, so it could be eligible and its upper
+bound reaches $\mathrm{TH} - \delta$.  If its upper bound were below $\mathrm{LL}$, the index $k$ that
+attains $\mathrm{LL}$ would be a strict peak, not the main peak or a neighbour of it, with
+$P_w(k) \ge \mathrm{LL} > P_w(s) > c(w) - \delta$.  Then $k$ would be eligible and louder than $s$, so
+$s$ would not be selected.  Hence $s$ is a candidate.
+\end{proof}
+
+\subsection{The search and its soundness}\label{sec:search}
+
+The search starts at the root $\sigma = ()$ over an interval $T$.  At a node it first checks that
+the distance bounds are valid, and if the node is terminal it succeeds.  Otherwise it computes the
+candidates.  If $T$ is wider than $w_{\min} = 2^{-26}$, and either the number of candidates is not
+exactly one or the depth limit $D$ has been reached, it splits $T$ at its midpoint and searches both
+halves.  If it does not split, it succeeds when there is no candidate, because a selected index would
+be a candidate.  It fails when the depth limit has been reached, and otherwise it searches every child
+$(\sigma, s)$, one for each candidate $s$.  The executable checker computes the enclosures of the
+steering vectors at the grid directions and of the curvature bounds once, and runs an implementation
+of the search on lists, which is proved equal to the search.
+
+\subsection{Symmetry}\label{sec:symmetry}
+
+The transport of runs is proved once, for any array, from four hypotheses about a permutation of the
+elements and a bijection of the grid.  The steering vector is carried along, neighbourhoods are
+preserved (the two neighbours of an index may be exchanged), and distances from the focus are
+carried to distances from the transformed focus.  The double cross and the octagon satisfy them for
+the rotation and the reflection.  Since the octagon's elements are listed in the same order as those
+of the double cross, the same permutations work for both.  The hypothesis of the transport is about
+all tie rules, because the symmetry changes the tie rule, and this is why \cref{thm:main} is stated
+for all of them.
+
+\subsection{The computation}\label{sec:computation}
+
+Each of the 3{,}232 intervals is one lemma.  It states that the checker succeeds on the interval,
+with 53-bit precision, the depth bound $D$ and the smallest width $2^{-26}$, and it is proved by
+evaluating the compiled checker with Isabelle's \thy{computation\_check}~\cite{HaftmannN10}.  The
+lemmas for each array are grouped into 24 sessions, and a final theory assembles them with the
+symmetry argument into \eqref{eq:T}.  The triple of Part C then gives \cref{thm:main}
+(\cref{lst:main,lst:main-oc}).
+
+\Cref{tab:computation} gives the size of the computation.  To make it fast we replaced the library's
+code equations for the power-of-two operations on floats (division and remainder by $2^k$, bit
+length, alignment of exponents in addition) by shift-based equations.  Each replacement is proved
+equal to the original, so it adds nothing to the trusted base.
 
 \begin{table}[t]
 \centering\small
@@ -923,97 +859,100 @@ computation.
 \toprule
  & double cross & octagon\\
 \midrule
-intervals, no band ($[j\,2^{-12}, (j+1)\,2^{-12}]$) & 3{,}232 & 3{,}232\\
+intervals ($[j\,2^{-12}, (j+1)\,2^{-12}]$) & 3{,}232 & 3{,}232\\
 margin $\delta$ & $23/1024$ & $9/512$\\
-depth bound $D_{\max}$ & 26 & 14\\
+depth bound $D$ & 26 & 14\\
 smallest width still split, $w_{\min}$ & $2^{-26}$ rad & $2^{-26}$ rad\\
 wall time in Isabelle2026, 10 threads & 6~h~45~min & 3~h~14~min\\
 generated piece theories & 13{,}300 lines & 13{,}200 lines\\
 \bottomrule
 \end{tabular}
-\caption{The computations behind \cref{thm:gstops}.  \Cref{thm:guarantee} and its lemmas take about
-800 lines of theory text (\thy{Sidelobe\_Guarantee}), and the changed checker with its soundness
-proof, the symmetry argument and the two instances about 1{,}350 (\thy{Guarantee\_Checker}).}
-\label{tab:gcomputation}
+\caption{The computation behind the termination statement \eqref{eq:T}.  The checker with its soundness
+proof, the symmetry argument and the two instances take about 1{,}350 lines of theory text, and
+Part B about 800.}
+\label{tab:computation}
 \end{table}
 
-\lstinputlisting[caption={The changed classification (\thy{GC\_Classify.thy}).}]{listings/gc_classify.thy}
-\lstinputlisting[caption={Soundness of the changed checker (\thy{GC\_Exec.thy}).}, label=lst:gcheck]{listings/gc_check.thy}
-\lstinputlisting[caption={\Cref{thm:gstops} for the double cross (generated theory \thy{GDouble\_Cross\_Final.thy}).}, label=lst:gdc]{listings/gdc_final.thy}
-\lstinputlisting[caption={\Cref{thm:gstops} for the octagon (\thy{GOctagon\_Final.thy}).}, label=lst:goc]{listings/goc_final.thy}
+\section{Which arrays stop, numerically}\label{sec:numerics}
 
-\section{The program and its total correctness}\label{sec:hoare}
+\Cref{thm:main} is about two specific arrays.  This section reports simulations of the same method on
+two families of nearby geometries.  Nothing in it is proved.  Its purpose is to show what kind of
+statement a termination theorem can be.  Whether the method stops depends on the exact geometry, in
+a way that no simple rule describes, so a proof has to be about one geometry at a time and has to
+follow the actual runs of the method on that geometry, by computation.
 
-\subsection{Programs and triples}
+\emph{What was simulated.}  \Cref{alg:method} exactly as in \cref{def:test}, in floating point, with
+the first-index tie rule and no guard band.  For each geometry the margin $\delta$ is the smallest
+value allowed by \eqref{eq:margin}, so \cref{thm:guarantee} applies at every stop.  A run counts as
+stopping if it stops within 2{,}000 corrections with a pattern that has not vanished.  The first
+family is the double cross with its two radii varied independently, a centre element, four elements
+on the axes at radius $r_+$ and four on the diagonals at radius $r_\times$, each from $0.2\lambda$ to
+$1.2\lambda$ in steps of $0.025\lambda$, with 15 focus angles $0^\circ, 3^\circ, \dots, 42^\circ$ for each
+geometry (\cref{fig:num-dc}).  The equal radii $r_+ = r_\times$ give a centre element and eight on one
+ring, the family of the octagon.  The second family is the uniform ring of $n$ elements, with or
+without a centre element, for $n = 4, \dots, 16, 20, 24, 32$ and spacing $2\pi r/n$ between neighbours
+from $0.2\lambda$ to $\lambda$, with 8 focus angles in $[0, \pi/n)$ (\cref{fig:num-rings}).
 
-Isabelle/UTP provides a while-language whose programs denote interaction
-trees~\cite{XiaEtAl2020,FosterHW24}.  The state is a record of typed variables (\thy{zstore}), and
-\thy{H[P] S [Q]} is a total-correctness triple~\cite{Hoare1969,Floyd1967}: from every state satisfying
-\thy{P}, the program \thy{S} terminates in a state satisfying \thy{Q}.  Loops carry an invariant and a
-variant, a natural number that decreases at every iteration, and the method \thy{vcg} reduces a
-triple to verification conditions in plain higher-order logic~\cite{BryantHF26}.
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{figs/numerics_double_cross.pdf}
+\caption{Double crosses with the two radii varied independently (floating-point simulation, 15 focus
+angles per geometry).  Each square is one geometry.  The method stops at every focus angle tried
+(dark), at some of them (light), or at none (grey).  The double cross and the octagon of
+\cref{thm:main} are marked.}
+\label{fig:num-dc}
+\end{figure}
 
-\subsection{The program}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/numerics_rings.pdf}
+\caption{Uniform rings without (left) and with (right) a centre element (floating-point simulation,
+8 focus angles per geometry), coloured as in \cref{fig:num-dc}, by the radius of the ring.  The
+spacing between neighbours is $2\pi r/n$, so each column runs up to radius $n/(2\pi)$ wavelengths;
+radii above $2.6\lambda$, where the method never stops, are cut off.  The dashed lines are the
+radii $0.38\lambda$, $0.62\lambda$ and $0.84\lambda$.  The octagon of \cref{thm:main} is marked.}
+\label{fig:num-rings}
+\end{figure}
 
-The state (\cref{lst:store}) holds the weights \thy{w}, the number of corrections \thy{n}, the powers
-\thy{P} and their maximum \thy{Pmax}, a grid index \thy{k}, the set of strict peaks \thy{pk}, the distance
-\thy{dmin} and the set \thy{Mn} of the peaks nearest the focus, the main lobe \thy{m0}, the eligible set
-\thy{E}, the loudest eligible power \thy{best} and the indices \thy{Ls} that attain it, and the corrected
-index \thy{ms}.
+\emph{What the simulations show.}
+\begin{itemize}
+\item There is a region of small arrays on which the method stops.  In the double-cross family it
+stops at every focus angle tried when both radii are below about $0.5\lambda$, and at none when either
+radius is above about $0.75\lambda$.  Along the line $r_\times = 0.554\lambda$ of the double cross it stops for
+$r_+$ up to $0.55\lambda$, so the double cross of \cref{thm:main}, at $r_+ = 0.42\lambda$, is about
+$0.13\lambda$ from the edge.  Along the line of equal radii it stops up to $0.55\lambda$, so the octagon, at
+$0.49\lambda$, is about $0.06\lambda$ from the edge.
+\item The edge of the region is ragged.  Between the two parts lies a band of geometries on which the
+method stops at some focus angles and not at others (141 of the 1{,}681 double crosses), and a few
+geometries far outside the region stop at some focus angles.
+\item Inside the region of the rings there are failures that no rule about spacing explains.  They
+lie along rings of fixed radius, near $0.38\lambda$, $0.62\lambda$ and $0.84\lambda$, whatever the number
+of elements.  As a consequence, stopping is not monotone in the size of the ring.  A ring of 16 elements
+stops at radius $0.51\lambda$, $0.57\lambda$, $0.70\lambda$, $0.76\lambda$ and $0.95\lambda$, and fails at
+$0.64\lambda$, $0.83\lambda$, $0.89\lambda$ and from $1.02\lambda$ on.  We have no explanation for these
+radii.
+\item Larger rings almost never stop.  Rings of 20, 24 and 32 elements stop at only 2, 2 and 1 of the
+33 spacings.  Their radii lie among the failure radii above, and the margin required by
+\eqref{eq:margin}, which grows like $N^2 G^2$, becomes comparable to the $-20$~dB level itself, up to
+twice that level of the initial pattern for 32 elements at spacing $\lambda$.  A finer grid would
+help, since the margin shrinks like $h^2$, that is like $1/M^2$.
+\item Where the method stops, it stops quickly and keeps a beam.  The runs that stop use at most 43
+corrections in the double-cross family and 85 among the rings, and the largest sample at the stop is
+at most $13.8$~dB and $16.5$~dB below that of the initial pattern.
+\end{itemize}
 
-\lstinputlisting[caption={The state.}, label=lst:store]{listings/utp_store.thy}
-
-The program \thy{scan} (\cref{lst:scan}) computes everything that the loop test needs, by five passes
-over the grid: the powers and their maximum, the strict peaks, the distance of the nearest peak, the
-nearest peaks and the main lobe, and the eligible set.  Each pass is a loop with an invariant that
-states what it has computed so far; \thy{below R k} is the set of indices $q < k$ with \thy{R q}.  An
-annotation \thy{x = old:x} says that the loop does not change \thy{x}: \thy{old:x} is the value of
-\thy{x} on entry to the loop.
-
-\lstinputlisting[caption={The scan (\thy{Perturbative\_UTP.thy}).}, label=lst:scan]{listings/utp_scan.thy}
-
-The method itself is \cref{lst:perturb}: scan, then, while some sidelobe is eligible, find the
-loudest eligible power, the indices that attain it, choose one with the tie rule, correct, count, and
-scan again.  \thy{perturb\_ann} is the same program with the main loop annotated by an invariant and
-the variant \thy{D - n}.  The bound \thy{D} occurs only in the annotation, and the two programs are
-equal (\thy{perturb\_ann\_is\_perturb}), because annotations do not change what a program does.  In
-particular, \thy{D} is not an iteration cap: the program \thy{perturb} has none.
-
-\lstinputlisting[caption={The method, with its main loop annotated.}, label=lst:perturb]{listings/utp_perturb_ann.thy}
-\lstinputlisting{listings/utp_ann_eq.thy}
-
-\subsection{The triple and its proof}
-
-\Cref{lst:hoare-main} is \cref{thm:hoare} for an arbitrary array.  The hypothesis says that the run
-of \cref{sec:loop} stops within \thy{D} corrections.  The variant \thy{D - n} decreases because a run
-that has not stopped after \thy{n} corrections has \thy{n < D}: if \thy{n} were at least the step at
-which the run stops, the run would already be frozen there and nothing would be eligible
-(\thy{busy\_less}, \cref{lst:busy}).  The rest of the invariant ties the program's variables to the
-mathematical run: \thy{w} is the state after \thy{n} corrections, the powers are those of \thy{w},
-and \thy{m0} and \thy{E} are its main lobe and eligible set.  When the loop exits, \thy{E} is empty
-and \cref{lem:stopped} gives the postcondition.
-
-\lstinputlisting[caption={\Cref{thm:hoare} for an arbitrary array (\thy{Perturbative\_UTP.thy}).},
-label=lst:hoare-main]{listings/utp_correct.thy}
-\lstinputlisting[caption={Why the variant decreases (\thy{Perturbative\_Scans.thy}).}, label=lst:busy]{listings/utp_busy.thy}
-\lstinputlisting{listings/utp_corollary.thy}
-
-After the program definitions are unfolded, \thy{vcg} produces 111 verification conditions, and four
-calls of the simplifier and of \thy{auto} discharge them with the lemmas that describe the scans.  One
-proof rule had to be added (\cref{lst:seq}): it lets the VCG pass a loop that is followed by more
-code, using the precondition that the prestate rule of the library carries through the loop.
-Without it the VCG stops at every loop that is followed by more code, and an intermediate assertion
-has to be supplied by hand.  The
-theorem uses no oracle: Isabelle's oracle check returns the empty set.
-
-\lstinputlisting[caption={The rule for a loop followed by more code.}, label=lst:seq]{listings/utp_seq.thy}
-
-\Cref{lst:hoare-dc} instantiates the triple for the double cross with \cref{thm:dc}.  The no-band case
-is the same with \thy{None} in place of \thy{Some (pi / 6)}, and the octagon instance
-(\thy{Octagon\_UTP.thy}) is the same with \thy{ocp}, \cref{thm:oct} and the bound 10.
-
-\lstinputlisting[caption={\Cref{thm:hoare} for the double cross (\thy{Double\_Cross\_UTP.thy}).},
-label=lst:hoare-dc]{listings/utp_dc.thy}
+\emph{What this means for proofs.}  Termination is a property of a specific geometry and of the
+discrete dynamics of its runs.  It is not decided by the spacing, the radius or the number of
+elements.  Geometries a few hundredths of a wavelength apart can behave differently, the same
+geometry can stop at one focus angle and not at another, and the failures inside the stopping region
+follow a structure, rings of fixed radius, that is invisible to any rule about spacing.  We therefore
+do not expect a proof of termination that holds for a whole class of arrays and does not look at the
+runs of each one.  A termination proof is a proof about one geometry, and it is driven by computation
+on that geometry, in the same way as the experiments of this section.  The difference is that the
+computation of Part~A covers every focus angle and every tie rule, not a sample of them, and is
+itself verified, so its result is a theorem.  What changes from one array to the next is only the
+computation.  Steps A1 to A4 and all of Part~B hold for every array, and only the computation of
+step A5 and the symmetry of step A6 are specific to the geometry.
 
 \section{Related work}\label{sec:related}
 
@@ -1022,73 +961,71 @@ finitely many floating-point evaluations into rigorous bounds valid on whole int
 Tucker's proof that the Lorenz attractor exists~\cite{Tucker1999,Tucker2002} combines an exact reduction
 with a rigorous ODE solver and subdivision of a compact set.  Hales' proof of the Kepler
 conjecture~\cite{Hales2005} reduced the conjecture to finitely many linear programs and nonlinear
-inequalities checked by computer.  Our proof of \cref{thm:dc} has the same shape: exact lemmas
-(\cref{lem:null,lem:rows,lem:taylor}, the symmetry) reduce the theorem to finitely many interval
+inequalities checked by computer.  Part A of our proof has the same shape.  Exact lemmas
+(\cref{lem:null,lem:rows,lem:taylor} and the symmetry) reduce the theorem to finitely many interval
 statements, one for each interval of focus angles.
 
 \emph{Checking the computations formally.}  Both proofs were later checked in proof assistants.
 Immler verified an ODE solver in Isabelle/HOL and used it to re-check the computational part of
 Tucker's proof~\cite{Immler18}.  The Flyspeck project produced a formal proof of the Kepler
 conjecture~\cite{Hales2017}, including verified nonlinear inequalities proved with Taylor interval
-approximations~\cite{SolovyevH13}.  Our checker follows this approach: it is defined in higher-order
+approximations~\cite{SolovyevH13}.  Our checker follows this approach.  It is defined in higher-order
 logic, proved sound (\cref{prop:sound}), and executed by the code generator~\cite{HaftmannN10}.  Our
 Taylor bound (\cref{lem:taylor}) plays the role of the Taylor interval approximations of Solovyev and
 Hales, specialized to the squared modulus of a trigonometric sum.  Isabelle's \thy{approximation}
 method~\cite{Holzl2009} proves single real inequalities in the same way; we use its verified
 enclosures of the cosine.
 
-\emph{Verified numerical methods.}  In earlier work we verified numerical methods such as bisection,
-fixed-point iteration and gradient descent as Isabelle/UTP programs with total-correctness
-triples~\cite{BryantHF26}.  \Cref{sec:hoare} uses the same framework.  The new ingredients here are a
-program whose termination depends on a computer-assisted theorem, and a proof rule that composes a
-loop with the code that follows it.
+\emph{Verified numerical methods.}  In earlier work we verified the bisection method, the
+fixed-point method, the perceptron and gradient descent as Isabelle/ITrees programs with
+total-correctness triples~\cite{BryantHF26}.  \Cref{thm:main} is stated and proved in the same
+framework.  What is new here is a program whose termination rests on a computer-assisted theorem.
 
 \emph{Pattern nulling.}  The correction $C_s$ is the minimum-norm perturbation that imposes one
-null~\cite{Steyskal1982}.  Perturbation methods for nulling remain in use~\cite{Gong2024}.  We know of no
-earlier termination analysis of the iterative method with a relative stopping threshold.
+null~\cite{Steyskal1982}.  We know of no
+earlier termination analysis of the iterative method with a relative stopping threshold, nor of a
+proof that its stopping test controls the pattern between the sampled directions.
 
 \section{What is not proved}\label{sec:limits}
 
 We list the limits of the results.
 \begin{itemize}
-\item Exact arithmetic only.  A floating-point version would have to account for rounding in the
-weights and the powers (\cref{sec:fp}).
-\item The pattern at the stop of the implemented method.  \Cref{thm:dc,thm:oct} say that the run
-stops, and that at the stop every strict peak of the sampled pattern outside the band, other than the
-main lobe, is at or below $-20$~dB.  They say nothing about the pattern between grid points, or about a
-sidelobe whose top falls on two grid points of equal value; at some focus angles the stopped pattern is
-above $-20$~dB in both places (\cref{sec:unseen}), which is shown by simulation, not proved.  For the
-changed method of \cref{sec:changed} the level is proved at every real direction outside the main lobe,
-where the main lobe is measured down to $-20$~dB less the margin.
-\item The band for the changed method.  \Cref{thm:gstops} is proved without a band.  With a band, the
-guarantee of \cref{thm:guarantee} has an exception (a lobe whose top lies inside the band may reach
-outside it), and termination of the changed method with a band is not proved.
+\item Exact arithmetic only.  A floating-point implementation can also stop for reasons that have
+nothing to do with the pattern.  As the weights shrink, the computed powers eventually underflow, the
+levels in decibels become $-\infty$ or \texttt{NaN}, and the comparisons that define the eligible set
+become false.  For the double cross and the octagon the method stops after at most 19 and 8
+corrections in our simulations, and nothing of this kind happens, but a floating-point version of
+\cref{thm:main}, which would have to account for rounding in the weights and the powers, is not
+proved.
+\item The edge of the main lobe.  The level is proved, with no gap, at every real direction outside
+the main lobe.  The main lobe rises to the maximum of the pattern, and it ends where the true pattern
+falls to $c - 2\delta$, slightly below $-20$~dB.  How far below depends on how strong the main lobe is
+at the stop, and the theorem does not bound that.  In a simulation with the first-index tie rule at
+4{,}501 focus angles in $[0, \pi/4]$ the edge lies between $-20.73$ and $-20.39$~dB for the double cross
+and between $-20.41$ and $-20.32$~dB for the octagon.
+\item The strength of the main lobe.  The theorem does not say how strong the main lobe is when the
+method stops, nor exactly where it points.  The main peak is the peak nearest to the focus.
+\item No guard band.  \Cref{thm:main} is about the method without a guard band.  With a band, the
+Isabelle version of \cref{thm:guarantee} has an exception (a lobe whose top lies inside the band may
+reach outside it), and termination of the method with a band is not proved.
 \item The positions.  The arrays are fixed binary64 positions.  Robustness under perturbation of the
 positions is not proved.
-\item The circular array.  \Cref{thm:circ} concerns (S), not the implemented test (I), and only the
-$20^\circ$ and $30^\circ$ bands.  Simulations suggest that the implemented method does not stop there
-either, but that is not proved.
-\item The main lobe.  The theorems do not say how strong the main lobe is when the method stops
-(\cref{prop:collinear}).
-\item Other arrays.  Each theorem is about one specific array.  The method of proof applies to any
-array, but each new array needs its own computation, and its own symmetry argument if the reduction
-of \cref{sec:symmetry} is to be used.
-\item Untrusted tools.  The C++ checker and the linear-programming solver are not trusted; they only
-produce parameters and certificates that Isabelle checks.
+\item Other arrays.  The theorem is about two specific arrays.  The method of proof applies to any
+array, but each new array needs its own computation, a margin $\delta$ that satisfies
+\eqref{eq:margin}, and its own symmetry argument if the reduction of \cref{prop:sym} is to be used.
+The simulations of \cref{sec:numerics} suggest that this cannot be avoided.
 \end{itemize}
 
 \section{Conclusion}
 
-Whether the perturbative method stops depends on the array.  For the double cross it stops after at
-most 20 corrections and for the regular octagon after at most 10, for every focus angle and every tie
-rule; for a large circular array its
-stopping condition cannot be met at all.  Stopping is not the same as success: the test sees only
-the sampled pattern and its strict peaks, and at isolated focus angles the method stops with a
-sidelobe above $-20$~dB that the test misses (\cref{sec:unseen}).  A small change of the test removes
-this: the changed method stops on both arrays, and at the stop the true pattern is at or below $-20$~dB
-at every direction outside the main lobe (\cref{sec:changed}).  The positive result needed a computer-assisted proof, and
-we obtained one whose computational part is itself a theorem of Isabelle/HOL.  The total-correctness
-triple then turns the theorem about runs into a theorem about the program, with no iteration cap.
+With a stopping test that counts flat tops as peaks and lowers the threshold by a margin that covers
+the curvature of the pattern, the perturbative method, written as a while-program without an
+iteration cap, is totally correct on the double cross and on the regular octagon, for every focus
+angle and every tie rule.  It stops after at most 26 and at most 14 corrections, and when it stops,
+the true pattern is at or below $-20$~dB at every real direction outside the main lobe and the
+weights have squared norm at most $N$.  The termination part needed a computer-assisted proof, and we obtained one whose
+computational part is itself a theorem of Isabelle/HOL.  The level at the stop needed no computation
+at all.  It follows from a discrete argument on the grid and a bound on the curvature of the pattern.
 
 \appendix
 
@@ -1100,31 +1037,31 @@ $b = 5645503481367791 \cdot 2^{-57}$~m $\approx 39.174$~mm, so that the diagonal
 distance $b\sqrt2 \approx 55.40$~mm from the centre.  These are the binary64 values of the project's
 beamforming code.
 
-\lstinputlisting[caption={The positions of the double cross, in metres (\thy{Double\_Cross.thy}).}]{listings/dc_pos.thy}
-
-The octagon uses the same element order, with $a = 7032821178101767 \cdot 2^{-57}$~m, the binary64
-number nearest $48.8$~mm, on the axes, and $b = 1243238886477031 \cdot 2^{-55}$~m $\approx 34.507$~mm,
-the binary64 number nearest $a/\sqrt2$, on the diagonals.
-
-\lstinputlisting[caption={The positions of the octagon, in metres (\thy{Octagon\_Symmetry.thy}).}]{listings/oc_pos.thy}
+The octagon uses the same element order.  So that the symmetry argument applies exactly, its positions
+are the binary64 numbers $(\pm a, 0)$, $(0, \pm a)$ and $(\pm b, \pm b)$, with
+$a = 7032821178101767 \cdot 2^{-57}$~m, the binary64 number nearest $48.8$~mm, and
+$b = 1243238886477031 \cdot 2^{-55}$~m $\approx 34.507$~mm, the binary64 number nearest $a/\sqrt2$.  The
+diagonal elements are then within $10^{-17}$~m of the circle of radius $a$.
 
 \section{Reproducing the proofs}\label{app:repro}
 
-All theories build with Isabelle2026.  In the directory \texttt{Proof/Isabelle} of the project:
-\begin{itemize}
-\item \texttt{isabelle build -b -d . -d Pieces -j 1 -o threads=10 DCX\_Final} builds the method, the
-checker, its soundness proof, the circular array and the 6{,}464 pieces, ending with \cref{thm:dc}
-(about 10 hours);
-\item \texttt{isabelle build -b -d . -d Pieces -d Pieces\_Oct -j 1 -o threads=10 OCX\_Final} does the
-same for the octagon, ending with \cref{thm:oct} (about 5 hours);
-\item \texttt{tools/build\_utp.sh Double\_Cross\_UTP} and \texttt{tools/build\_utp.sh Octagon\_UTP} build
-the programs and \cref{thm:hoare} on top of them (about 7 minutes each); they need the ITree/UTP
-libraries ported to Isabelle2026, and the heaps that the option \texttt{-b} above keeps;
-\item \texttt{isabelle build -b -d . -d Guarantee -d GChecker Guarantee\_Checker} builds
-\cref{thm:guarantee} and the changed checker (under a minute);
+The Isabelle theories are available at \url{https://github.com/brydustin/Perturbation_Method}.
+They build with Isabelle2026, with the following commands in the directory \texttt{Isabelle}.
+\begin{itemize}\raggedright
+\item \texttt{isabelle build -b -d . -d Guarantee -d GChecker Guarantee\_Checker} builds the pattern,
+the enclosures and the interval machinery (\thy{Perturbative\_Termination}), Part B
+(\thy{Sidelobe\_Guarantee}) and the checker with its soundness proof
+(\thy{Guarantee\_Checker}).
 \item \texttt{isabelle build -b -d . -d Guarantee -d GChecker -d Pieces\_G -j 1 -o threads=10
-GDCX\_Final} (about 7 hours) and then the same with \texttt{-d Pieces\_G -d Pieces\_GOct} and
-\texttt{GOCX\_Final} (about 3 hours) build \cref{thm:gstops} for the double cross and the octagon.
+GDCX\_Final} builds the 3{,}232 pieces of the double cross and \eqref{eq:T} for it (about 7 hours).
+\item \texttt{isabelle build -b -d . -d Guarantee -d GChecker -d Pieces\_G -d Pieces\_GOct -j 1 -o
+threads=10 GOCX\_Final} does the same for the octagon (about 3 hours).
+\item \texttt{tools/build\_gutp.sh GDouble\_Cross\_UTP GOctagon\_UTP} builds the program, the conditional
+triple of Part C, which assumes termination, and \cref{thm:main} for both arrays (about 12 minutes
+each).  It needs the
+Isabelle/ITrees libraries~\cite{FosterHW24,BryantHF26} ported to Isabelle2026, whose directories the
+script lists, and the heaps that
+the option \texttt{-b} above keeps.
 \end{itemize}
 
 \bibliographystyle{amsplain}

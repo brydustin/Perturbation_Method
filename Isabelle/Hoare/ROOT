@@ -16,3 +16,19 @@ session Octagon_UTP in "UTP/Octagon" = OCX_Final +
   description "The ITree/UTP triple for the octagon"
   sessions Perturbative_UTP
   theories Octagon_UTP
+
+session GPerturbative_UTP in "GUTP" = Perturbative_UTP +
+  description "The method (flat tops count as peaks, threshold lowered by a margin) as an ITree/UTP
+    program with a total-correctness triple"
+  sessions Sidelobe_Guarantee
+  theories GPerturbative_Scans GPerturbative_UTP
+
+session GDouble_Cross_UTP in "GUTP/Double_Cross" = GDCX_Final +
+  description "The ITree/UTP triple of the method for the double cross"
+  sessions GPerturbative_UTP
+  theories GDouble_Cross_UTP
+
+session GOctagon_UTP in "GUTP/Octagon" = GOCX_Final +
+  description "The ITree/UTP triple of the method for the octagon"
+  sessions GPerturbative_UTP
+  theories GOctagon_UTP

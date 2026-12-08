@@ -181,3 +181,69 @@ Session GChecker/ (Guarantee_Checker = Sidelobe_Guarantee + ...), build `-d . -d
 - 2026-11-06 08:48 GOCX_Final GREEN: 3232/3232 pieces, 0 FAILED, 3:13:52 elapsed (piece time 98755 s, max 287 s).
   Oracles: Code_Generator.holds, Code_Generator.holds_by_evaluation.  goctagon_stops_no_band (within 14),
   goctagon_sidelobes_no_band.  The changed method is now fully verified for both arrays without a band.
+
+## 2026-11-06 Paper restructured around the changed method
+
+- Paper_Termination/paper.tex now presents only the changed method: one main theorem (stops within
+  26/14 corrections; level at every real direction outside the main lobe). Old Theorems 1-4 (original
+  method termination, circular floor, Hoare triple) are out of the paper; their Isabelle theories are
+  untouched. Backup of the previous text: Paper_Termination/paper_before_restructure.tex (git-ignored).
+- New Section 5 "The proof of the main theorem, end to end": Part A (A1 rows, A2 Taylor, A3 one node,
+  A4 search, A5 computation, A6 symmetry) and Part B (B1 grid points, B2 between grid points, B3 every
+  direction), with a table of steps and Isabelle names, and a schematic of the cell argument (Fig. 4).
+- tools/make_figs.py simulates the changed method (fpeaks, threshold max/100 - dl, m0 +- 1 excluded,
+  first-index ties). DC focus 17.9 deg: same 10 corrections as the original method; main lobe arc
+  -52.5..85.7 deg, worst outside -20.34 dB. 3600 foci: DC max 19 (mean 9.17), octagon max 8 (6.22).
+- tools/extract_listings.py now extracts the G* theories (42 listings) and deletes unused listing files.
+- Hoare/UTP/Perturbative_UTP.thy: perturb_ann_is_perturb reformatted (name on its own line) for the
+  listing; Perturbative_UTP rebuilt green (5 min).
+- Same day, later: the motivation section ("why the test had to change", usual-test simulations) and every
+  mention of the usual test were removed at the user's request; "changed method" is now just "the method".
+  22 pages; sections Intro, Method, Main theorem, Proof end to end, Part A, Part B, Related, Limits, Conclusion.
+- Paper: added Sec. 2.2 "How to read the Isabelle text" + Table 2 (paper notation vs Isabelle names) and a
+  bridging sentence for every name in every listing (audit script: all listing-defined names now mentioned
+  in prose). 25 pages.
+- Circular-array spacing sweep (Termination_Counterexample/sweep_spacing.py -> sweep_spacing.csv, 546 cases,
+  usual test, bands 20/30/45, foci on an element and between): the method stops iff spacing d = 2 pi r / L is
+  at most about 0.55 lam (L=16), 0.55-0.70 (24-32), 0.75 (48), 0.80 (64), 0.85 (96-128); beyond that the LP
+  best level is above -20 dB and the run never stops (or stops by underflow). 20 marginal cases (best -20..-23.6
+  dB) feasible but never met in 20000 corrections.
+- Paper Sec. 7 "Which arrays stop, numerically" (no proofs): Termination_Counterexample/gm_core.py simulates
+  the paper's method (flat-top peaks, margin from (4) per geometry, no band); gm_scan.py dc|ring ->
+  gm_scan_{dc,ring}.csv; figures by Paper_Termination/tools/make_numerics_figs.py. Findings: DC family stops
+  for radii < ~0.5 lam (paper DC 0.13 lam inside the edge, octagon 0.06); ragged edge; ring failures on
+  circles of radius ~0.38/0.62/0.84 lam (stopping not monotone in spacing); rings of 20+ almost never stop.
+  Bug fixed on the way: a vanished pattern (no peaks) had been counted as a stop.
+- Two versions of the paper: paper.tex (18 pp) = informal proof + only the Isabelle statement of Theorem 1
+  (Listings 1-2), no other listings, no name table, no "Part B in Isabelle", Sec. 5 "The interval checker"
+  in prose; paper_long.tex (28 pp) = the full version with all listings (tools/extract_listings.py still
+  extracts everything for it). Gong et al. 2024 citation removed from both (unrelated method).
+
+## 2026-11-12 Hoare triple for the method (Hoare/GUTP)
+
+- User asked for the main result stated as a Hoare triple (iterations, sidelobe levels, everything proved).
+  New sessions in Hoare/ROOT, build with `tools/build_gutp.sh [-n|-b] SESSION...` (adds -d for Guarantee,
+  GChecker, Pieces_G, Pieces_GOct and the Isabelle/ITrees libraries; `-n -v` lists what would be built, use it
+  first so that GDCX_Final/GOCX_Final are never rebuilt by accident).
+  - GPerturbative_UTP (parent Perturbative_UTP, sessions Sidelobe_Guarantee): GPerturbative_Scans (grun_frozen,
+    gbusy_less, fpeak_test, fmains_below, gsel_below, gelig_test, gstopped, gstopped_grid/_arc/_top) and
+    GPerturbative_UTP (programs gscan, gperturb, gperturb_ann; gperturb_ann_correct, gperturb_correct). Post:
+    n <= D, w = grun .. n, m0 = main peak, grid peaks off m0+-1 <= sqmax/100 - dl, every phi above sqmax/100
+    joined to m0 by an arc above sqmax/100 - 2 dl, nrm N w <= N. No oracles. ~6 min (vcg).
+  - GDouble_Cross_UTP (parent GDCX_Final): gdouble_cross_correct, n <= 26, margin written as 23 / 1024.
+    GOctagon_UTP (parent GOCX_Final): goctagon_correct, n <= 14, 9 / 512. Oracles: Code_Generator.holds,
+    holds_by_evaluation. ~12 min each (they reload the Isabelle/ITrees theories and both vcg proofs).
+  - gstopped_top: at the stop the main lobe contains every direction at least as high as the largest sample
+    (backs the paper's "the main lobe rises to 0 dB"; needs 0 < dl for the all-zero-samples case).
+- Traps: `c` is a leaked constant (Classify context) -> never use it as a variable; store fields (w, n, k, P, E,
+  m0, ...) are constants after Perturbative_UTP, so helper lemmas go in GPerturbative_Scans (no zstore import);
+  process_theories cannot import a non-ancestor session (needs a ROOT `sessions` clause) -> check with builds;
+  Isabelle2026 has no `isabelle log` / eval_at: `isabelle build_log -v -T THY SESSION` shows print_state and
+  writeln output; `apply (all \<open>(solves \<open>auto ...\<close>)?\<close>)` + print_state isolates the leftover VCs.
+- Paper (paper.tex only; paper_long.tex not updated): Theorem 1 = triple with (a)-(d), Definition 3.1 main lobe,
+  Listings 1-3 = gperturb, gdouble_cross_correct, goctagon_correct (tools/extract_listings.py: g_perturb,
+  gdc_triple, goc_triple), Part C of Section 4, citations of the SEFM paper (BryantHF26) where Isabelle/ITrees is used.
+- Final rebuild after reformatting the listing lines (2026-11-12, logs/gutp_final_build.log): GPerturbative_UTP
+  5:55 (no oracles), GDouble_Cross_UTP 11:31 and GOctagon_UTP 11:50 (code-generator oracles only), all green.
+  Paper title now "Total correctness of perturbative sidelobe nulling for phased arrays, verified in
+  Isabelle/HOL"; PDF built as termination_of_perturbative_method.pdf (-jobname).

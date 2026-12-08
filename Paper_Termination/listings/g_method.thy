@@ -24,3 +24,7 @@ primrec grun :: "(nat \<Rightarrow> real \<times> real) \<Rightarrow> nat \<Righ
      (if gelig p N dl band tm (grun p N dl band tm ts t n) t = {} then grun p N dl band tm ts t n
       else corr p N (ts (sel p N (grun p N dl band tm ts t n) (gelig p N dl band tm (grun p N dl band tm ts t n) t)))
              (grun p N dl band tm ts t n))"
+
+definition gstops_within :: "(nat \<Rightarrow> real \<times> real) \<Rightarrow> nat \<Rightarrow> real \<Rightarrow> real option \<Rightarrow> (nat set \<Rightarrow> nat)
+    \<Rightarrow> (nat set \<Rightarrow> nat) \<Rightarrow> real \<Rightarrow> nat \<Rightarrow> bool" where
+  "gstops_within p N dl band tm ts t D \<longleftrightarrow> (\<exists>n \<le> D. gelig p N dl band tm (grun p N dl band tm ts t n) t = {})"
